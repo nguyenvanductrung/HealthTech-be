@@ -1,241 +1,356 @@
-# 🤖 9. AI Personal Trainer & Nutritionist
+# AI Analysis Module
 
-## Chức năng chính:
+## Tổng quan
 
-### 1. Phân tích profile và đánh giá sức khỏe:
-- **Phân tích chỉ số Inbody**: Đánh giá tất cả chỉ số từ cân Inbody
-- **Đánh giá tình trạng sức khỏe**: Phân loại tình trạng sức khỏe tổng thể
-- **Xác định loại hình cơ thể**: Phân tích Ectomorph, Mesomorph, Endomorph
-- **So sánh với chuẩn**: Đánh giá chỉ số so với chuẩn theo tuổi/giới tính
-- **Phát hiện vấn đề**: Nhận diện các vấn đề sức khỏe tiềm ẩn
+Module AI Analysis cung cấp khả năng phân tích dữ liệu thông minh dựa trên OpenAI GPT để đưa ra insights chi tiết về sức khỏe và dinh dưỡng. Module này hoạt động theo nguyên tắc đơn giản: **lưu data → gửi OpenAI → trả kết quả**.
 
-### 2. Gợi ý mục tiêu thông minh:
-- **Phân tích đa chiều**: Kết hợp BMI, mỡ, cơ, mỡ nội tạng để đưa ra gợi ý
-- **Gợi ý cá nhân hóa**: Dựa trên tuổi, giới tính, lịch sử sức khỏe
-- **Đề xuất đa mục tiêu**: Gợi ý nhiều mục tiêu có thể thực hiện cùng lúc
-- **Tính toán thời gian**: Ước tính thời gian cần thiết để đạt mục tiêu
-- **Đánh giá độ khó**: Phân loại mục tiêu theo mức độ khó khăn
-- **Dự đoán tỷ lệ thành công**: Dựa trên dữ liệu người dùng tương tự
+## Kiến trúc
 
-## Tham số đầu vào:
-
-### 1. Thông tin profile hiện tại:
-- **Thông tin cá nhân**: Tuổi, giới tính, chiều cao, cân nặng
-- **Chỉ số Inbody đầy đủ**: 
-  - Cân nặng, tỷ lệ mỡ cơ thể, khối lượng cơ bắp
-  - Chỉ số nước (TBW, ICW, ECW), mỡ nội tạng
-  - BMI, FFMI, BMR, TDEE
-- **Mức độ hoạt động**: Từ SEDENTARY đến EXTREMELY_ACTIVE
-- **Tình trạng sức khỏe**: Bệnh lý, dị ứng, hạn chế ăn uống
-
-### 2. Lịch sử sức khỏe (nếu có):
-- **Profile lịch sử**: Các profile trước đó để phân tích xu hướng
-- **Mục tiêu đã thực hiện**: Lịch sử các mục tiêu và kết quả
-- **Thành công/Thất bại**: Pattern thành công và thất bại
-
-## Kết quả AI trả về:
-
-### 1. Phân tích profile:
-```typescript
-{
-  healthAssessment: {
-    overallHealth: 'GOOD' | 'AVERAGE' | 'NEEDS_IMPROVEMENT';
-    bodyType: 'ECTOMORPH' | 'MESOMORPH' | 'ENDOMORPH';
-    healthScore: number; // 0-100
-    
-    // Phân tích từng chỉ số
-    weightAnalysis: {
-      status: 'UNDERWEIGHT' | 'NORMAL' | 'OVERWEIGHT' | 'OBESE';
-      recommendation: string;
-      riskLevel: 'LOW' | 'MEDIUM' | 'HIGH';
-    };
-    
-    bodyFatAnalysis: {
-      status: 'LOW' | 'NORMAL' | 'HIGH' | 'VERY_HIGH';
-      recommendation: string;
-      healthRisks: string[];
-    };
-    
-    muscleAnalysis: {
-      status: 'LOW' | 'NORMAL' | 'HIGH';
-      recommendation: string;
-      potential: string;
-    };
-    
-    visceralFatAnalysis: {
-      status: 'LOW' | 'NORMAL' | 'HIGH';
-      recommendation: string;
-      healthRisks: string[];
-    };
-  };
-  
-  // So sánh với chuẩn
-  comparisonWithStandards: {
-    ageGroup: string;
-    genderGroup: string;
-    percentile: number; // 0-100
-    ranking: 'BOTTOM_25%' | '25-50%' | '50-75%' | 'TOP_25%';
-  };
-  
-  // Phát hiện vấn đề
-  healthIssues: {
-    immediate: string[];    // Vấn đề cần giải quyết ngay
-    longTerm: string[];    // Vấn đề cần theo dõi
-    recommendations: string[]; // Khuyến nghị cải thiện
-  };
-}
+### Luồng xử lý AI Analysis
+```
+1. Thu thập dữ liệu từ WaterService và ProfileService
+2. Chuẩn bị data cho OpenAI
+3. Gửi data lên OpenAI với prompt phù hợp
+4. Nhận response từ OpenAI
+5. Trả về kết quả phân tích cho frontend
 ```
 
-### 2. Gợi ý mục tiêu:
-```typescript
+### Các thành phần chính
+- **AiAnalysisService**: Xử lý logic gửi data lên OpenAI
+- **AiAnalysisController**: API endpoints cho các loại phân tích
+- **OpenAI Integration**: Tích hợp trực tiếp với OpenAI API
+
+## API Endpoints
+
+### 1. Water Analysis
+**Endpoint:** `GET /ai-analysis/water-analysis`
+
+**Mô tả:** Phân tích thói quen uống nước và đưa ra insights chi tiết
+
+**Parameters:**
+- `period` (query): `'day' | 'week'` - Thời gian phân tích
+
+**Response:**
+```json
 {
-  suggestedGoals: [
+  "period": "day",
+  "analysis": {
+    "totalIntake": 1500,
+    "averagePerDay": 1500,
+    "goalAchievement": 75.0,
+    "consistency": "GOOD",
+    "hydrationScore": 75.0
+  },
+  "patterns": {
+    "bestTime": "Sáng sớm và trước bữa ăn",
+    "worstTime": "Buổi tối muộn",
+    "frequency": "5 lần/ngày",
+    "interval": 288
+  },
+  "recommendations": [
     {
-      id: string;
-      name: string;                    // "Giảm cân an toàn"
-      goalType: GoalType;              // LOSE_WEIGHT
-      description: string;             // "Dựa trên BMI hiện tại, bạn nên giảm 5kg"
-      priority: number;                // 1 (cao nhất)
-      estimatedDuration: number;       // 12 tuần
-      difficulty: 'EASY' | 'MEDIUM' | 'HARD';
-      successRate: number;             // 85% (dựa trên dữ liệu người dùng tương tự)
-      
-      // Mục tiêu cụ thể
-      targets: {
-        weight?: number;               // 60kg
-        bodyFat?: number;              // 15%
-        muscleMass?: number;           // 30kg
-        visceralFat?: number;          // 5
-      };
-      
-      // Kế hoạch dinh dưỡng
-      nutritionPlan: {
-        targetCalories: number;
-        targetProtein: number;
-        targetCarbs: number;
-        targetFats: number;
-        targetWater: number;
-        mealTiming: string[];
-        foodRecommendations: string[];
-        restrictions: string[];
-      };
-      
-      // Kế hoạch tập luyện
-      exercisePlan: {
-        frequency: string;             // "3x/tuần"
-        duration: string;              // "45 phút"
-        intensity: string;             // "Trung bình"
-        exercises: string[];           // ["Cardio", "Strength training"]
-        equipment: string[];           // ["Tại nhà", "Gym"]
-        progression: string;           // "Tăng dần độ khó"
-      };
-      
-      // Lý do gợi ý
-      reasoning: {
-        healthFactors: string[];       // ["BMI cao", "Mỡ nội tạng cao"]
-        benefits: string[];            // ["Giảm nguy cơ tim mạch", "Tăng sức khỏe"]
-        risks: string[];               // ["Cần kiên trì", "Thời gian dài"]
-      };
-      
-      // Cảnh báo và lưu ý
-      warnings: string[];
-      notes: string[];
+      "type": "IMMEDIATE",
+      "priority": 5,
+      "title": "Tăng lượng nước ngay lập tức",
+      "description": "Bạn cần uống thêm nước để đạt mục tiêu hàng ngày",
+      "actionable": true
     }
-  ];
-  
-  // Tùy chọn tạo mục tiêu tùy chỉnh
-  customGoalOption: {
-    description: string;               // "Hoặc tạo mục tiêu tùy chỉnh"
-    allowCustom: boolean;              // true
-    guidance: string;                  // "Hướng dẫn tạo mục tiêu tùy chỉnh"
-  };
-  
-  // Thông tin tổng quan
-  summary: {
-    totalSuggestions: number;
-    primaryGoal: string;
-    estimatedTimeline: string;
-    overallSuccessRate: number;
-  };
+  ],
+  "insights": [
+    "Bạn đã uống 1500ml nước trong ngày hôm nay",
+    "Mục tiêu hàng ngày: 2000ml",
+    "Còn thiếu: 500ml để đạt mục tiêu"
+  ],
+  "dataSummary": {
+    "waterData": {...},
+    "profile": {...}
+  },
+  "generatedAt": "2024-01-15T10:30:00.000Z",
+  "aiModel": "gpt-4o"
 }
 ```
 
-## API Endpoints:
+### 2. Profile Analysis
+**Endpoint:** `GET /ai-analysis/profile-analysis`
 
-### AI Module:
-- `GET /ai/suggested-goals` - Lấy gợi ý mục tiêu (dinh dưỡng + tập luyện + lối sống)
+**Mô tả:** Phân tích profile sức khỏe người dùng và đánh giá tình trạng
 
-## Nguyên tắc gợi ý mục tiêu:
+**Parameters:**
+- `forceRefresh` (query): `boolean` - Buộc làm mới cache
 
-### 1. Gợi ý dựa trên BMI:
-- **BMI < 18.5**: Gợi ý GAIN_WEIGHT, BUILD_MUSCLE
-- **BMI 18.5-24.9**: Gợi ý MAINTAIN_WEIGHT, BUILD_MUSCLE, IMPROVE_HEALTH
-- **BMI 25-29.9**: Gợi ý LOSE_WEIGHT, BUILD_MUSCLE
-- **BMI > 30**: Gợi ý LOSE_WEIGHT, IMPROVE_HEALTH
-
-### 2. Gợi ý dựa trên tỷ lệ mỡ:
-- **Nam > 20%**: Gợi ý LOSE_WEIGHT (giảm mỡ)
-- **Nữ > 28%**: Gợi ý LOSE_WEIGHT (giảm mỡ)
-- **Nam < 10%**: Gợi ý BUILD_MUSCLE (tăng cơ)
-- **Nữ < 18%**: Gợi ý BUILD_MUSCLE (tăng cơ)
-
-### 3. Gợi ý dựa trên mỡ nội tạng:
-- **Visceral Fat > 10**: Gợi ý LOSE_WEIGHT, IMPROVE_HEALTH
-- **Visceral Fat < 5**: Gợi ý BUILD_MUSCLE, MAINTAIN_WEIGHT
-
-### 4. Gợi ý dựa trên cơ bắp:
-- **SMM Index < chuẩn**: Gợi ý BUILD_MUSCLE
-- **SMM Index > chuẩn**: Gợi ý MAINTAIN_WEIGHT, IMPROVE_HEALTH
-
-## Tích hợp với các module:
-
-### Profile Module:
-- **Input**: Nhận profile hiện tại để phân tích
-- **Output**: Đánh giá sức khỏe và gợi ý mục tiêu
-
-### Goals Module:
-- **Input**: Cung cấp gợi ý mục tiêu
-- **Output**: Tạo mục tiêu từ gợi ý AI
-
-### Dashboard Module:
-- **Input**: Cung cấp đánh giá sức khỏe
-- **Output**: Hiển thị insights và khuyến nghị
-
-## Cấu trúc thư mục:
+**Response:**
+```json
+{
+  "analysis": {
+    "healthAssessment": {
+      "overallHealth": "GOOD",
+      "bodyType": "MESOMORPH",
+      "healthScore": 85,
+      "weightAnalysis": {
+        "status": "NORMAL",
+        "recommendation": "Duy trì cân nặng hiện tại",
+        "bmi": 22.5
+      },
+      "bodyFatAnalysis": {
+        "status": "NORMAL",
+        "recommendation": "Duy trì tỷ lệ mỡ cơ thể hiện tại",
+        "bodyFat": 15.0
+      },
+      "muscleAnalysis": {
+        "status": "AVAILABLE",
+        "recommendation": "Duy trì và phát triển khối lượng cơ",
+        "muscleMass": 45.0
+      },
+      "visceralFatAnalysis": {
+        "status": "NORMAL",
+        "recommendation": "Duy trì mức mỡ nội tạng hiện tại",
+        "visceralFat": 8.0
+      }
+    },
+    "comparisonWithStandards": {
+      "ageGroup": "ADULT",
+      "genderGroup": "MALE",
+      "percentile": 85,
+      "ranking": "TOP_25%"
+    },
+    "healthIssues": {
+      "immediate": [],
+      "longTerm": [],
+      "recommendations": []
+    }
+  },
+  "dataSummary": {
+    "profile": {...}
+  },
+  "generatedAt": "2024-01-15T10:30:00.000Z",
+  "aiModel": "gpt-4o"
+}
 ```
-src/ai/
-├── ai.controller.ts
-├── ai.module.ts
-├── ai.service.ts
-├── entities/
-│   └── ai-cache.entity.ts
-└── dto/
-    ├── analyze-profile.dto.ts
-    ├── suggest-goals.dto.ts
-    └── health-assessment.dto.ts
+
+### 3. Hydration Expert Analysis
+**Endpoint:** `GET /ai-analysis/hydration-expert-analysis`
+
+**Mô tả:** Phân tích chuyên gia dinh dưỡng về tác động của nước lên profile
+
+**Parameters:**
+- `period` (query): `'week' | 'month'` - Thời gian phân tích
+- `analysisType` (query): `'comprehensive' | 'focused'` - Loại phân tích
+
+**Response:**
+```json
+{
+  "period": "month",
+  "analysisType": "comprehensive",
+  "expertAnalysis": {
+    "title": "Tác động của Hydration lên Sức khỏe và Hiệu suất",
+    "summary": "Phân tích chuyên sâu về mối liên hệ giữa thói quen uống nước và các chỉ số sức khỏe",
+    "detailedReport": "Báo cáo chi tiết về tác động của hydration...",
+    "keyInsights": [
+      "Hydration ảnh hưởng trực tiếp đến hiệu suất tập luyện",
+      "Thiếu nước làm giảm khả năng phục hồi cơ bắp",
+      "Uống đủ nước hỗ trợ quá trình trao đổi chất"
+    ],
+    "healthImpact": {
+      "weightManagement": "Nước đóng vai trò quan trọng trong quản lý cân nặng...",
+      "muscleDevelopment": "Hydration cần thiết cho sự phát triển cơ bắp...",
+      "metabolism": "Nước thúc đẩy quá trình trao đổi chất...",
+      "energyLevels": "Mất nước làm giảm năng lượng...",
+      "skinHealth": "Hydration cải thiện sức khỏe làn da..."
+    },
+    "recommendations": {
+      "immediate": [
+        "Tăng lượng nước uống ngay lập tức",
+        "Đặt nhắc nhở uống nước"
+      ],
+      "shortTerm": [
+        "Thiết lập thói quen uống nước đều đặn",
+        "Theo dõi lượng nước hàng ngày"
+      ],
+      "longTerm": [
+        "Duy trì thói quen hydration tốt",
+        "Kết hợp với chế độ dinh dưỡng cân bằng"
+      ]
+    },
+    "scientificEvidence": [
+      "Nghiên cứu cho thấy mất 2% nước làm giảm 10% hiệu suất thể thao",
+      "Hydration đầy đủ thúc đẩy quá trình trao đổi chất lên 30%"
+    ],
+    "nextSteps": [
+      "Tăng lượng nước uống lên 2500ml/ngày",
+      "Uống nước trước, trong và sau khi tập luyện",
+      "Theo dõi màu sắc nước tiểu để đánh giá hydration"
+    ],
+    "tokensUsed": 1250,
+    "costUsd": 0.0375
+  },
+  "dataSummary": {
+    "waterStats": {...},
+    "profile": {...}
+  },
+  "generatedAt": "2024-01-15T10:30:00.000Z",
+  "aiModel": "gpt-4o"
+}
 ```
 
-## Database Schema:
-- **ai_cache**: Cache kết quả phân tích để tối ưu hiệu suất 
-  - userId: number
-  - cacheType: string (profile_analysis, goal_suggestions)
-  - data: jsonb
-  - expiresAt: timestamp
-  - createdAt: timestamp
+### 4. GPT Status
+**Endpoint:** `GET /ai-analysis/gpt-status`
 
-## Hướng dẫn sử dụng:
+**Mô tả:** Kiểm tra trạng thái tích hợp GPT
 
-### 1. Lấy gợi ý mục tiêu:
-- Gọi API `GET /ai/suggested-goals` (userId lấy từ JWT)
-- Nhận gợi ý mục tiêu dinh dưỡng, tập luyện và lối sống
-- Xem đánh giá sức khỏe và khuyến nghị
+**Response:**
+```json
+{
+  "isAvailable": true,
+  "message": "Tích hợp GPT có sẵn",
+  "config": {
+    "model": "gpt-4o",
+    "maxTokens": "2000",
+    "temperature": "0.7"
+  }
+}
+```
 
-### 2. Tạo mục tiêu từ gợi ý:
-- Chọn gợi ý phù hợp từ danh sách AI đề xuất
-- Gọi API `POST /goals` với dữ liệu từ gợi ý AI
-- Bắt đầu thực hiện kế hoạch
+## Cấu hình
 
-### 3. Theo dõi và điều chỉnh:
-- Định kỳ lấy gợi ý mới khi có profile mới
-- Cập nhật mục tiêu theo khuyến nghị AI
-- Điều chỉnh kế hoạch nếu cần 
+### Environment Variables
+```env
+OPENAI_API_KEY=your_openai_api_key
+OPENAI_MODEL=gpt-4o
+OPENAI_MAX_TOKENS=2000
+OPENAI_TEMPERATURE=0.7
+```
+
+### AI Configuration
+- **Model**: GPT-4o (mặc định) hoặc GPT-3.5-turbo
+- **Max Tokens**: 2000 (có thể tăng lên 4000 cho phân tích chuyên gia)
+- **Temperature**: 0.7 (cân bằng giữa sáng tạo và chính xác)
+
+## Luồng xử lý chi tiết
+
+### 1. Water Analysis Flow
+```
+1. Lấy dữ liệu nước từ WaterService (getTodayProgress/getWeeklyStats)
+2. Lấy profile người dùng từ ProfileService
+3. Chuẩn bị data cho OpenAI
+4. Gửi prompt "water_analysis" lên OpenAI
+5. Nhận response và trả về kết quả
+```
+
+### 2. Profile Analysis Flow
+```
+1. Lấy profile người dùng từ ProfileService
+2. Chuẩn bị data cho OpenAI
+3. Gửi prompt "profile_analysis" lên OpenAI
+4. Nhận response và trả về kết quả
+```
+
+### 3. Hydration Expert Analysis Flow
+```
+1. Lấy dữ liệu nước từ WaterService (getWeeklyStats/getMonthlyStats)
+2. Lấy profile người dùng từ ProfileService
+3. Chuẩn bị data cho OpenAI
+4. Gửi prompt "hydration_expert_analysis" lên OpenAI
+5. Nhận response và trả về kết quả
+```
+
+## Prompt Templates
+
+### Water Analysis Prompt
+```
+Phân tích thói quen uống nước dựa trên dữ liệu:
+- Thời gian: {period}
+- Dữ liệu nước: {waterData}
+- Profile: {profile}
+
+Hãy phân tích và đưa ra lời khuyên chi tiết.
+```
+
+### Profile Analysis Prompt
+```
+Phân tích profile sức khỏe dựa trên dữ liệu:
+- Profile: {profile}
+
+Hãy đánh giá tình trạng sức khỏe và đưa ra khuyến nghị.
+```
+
+### Hydration Expert Analysis Prompt
+```
+Phân tích chuyên sâu tác động của hydration lên sức khỏe:
+- Thời gian: {period}
+- Loại phân tích: {analysisType}
+- Dữ liệu nước: {waterStats}
+- Profile: {profile}
+
+Hãy tạo bài phân tích chuyên gia chi tiết.
+```
+
+## Error Handling
+
+### OpenAI Errors
+- **API Key Missing**: Trả về lỗi "OpenAI không được khởi tạo"
+- **Network Error**: Log lỗi và trả về thông báo lỗi
+- **Invalid Response**: Xử lý JSON parsing errors
+
+### Data Errors
+- **Profile Not Found**: Trả về lỗi "Không tìm thấy profile người dùng"
+- **Water Data Missing**: Trả về lỗi "Không có dữ liệu nước"
+
+## Monitoring & Analytics
+
+### Metrics
+- **Token Usage**: Theo dõi số token sử dụng
+- **Cost Tracking**: Tính toán chi phí OpenAI
+- **Response Time**: Đo thời gian phản hồi
+- **Analysis Accuracy**: Đánh giá độ chính xác của phân tích
+
+### Logging
+- **Request Logs**: Log tất cả requests
+- **Error Logs**: Log các lỗi OpenAI
+- **Performance Logs**: Log thời gian xử lý
+
+## Best Practices
+
+### Performance
+- Tối ưu prompt để giảm token usage
+- Sử dụng model phù hợp với từng loại phân tích
+- Implement caching cho kết quả phân tích
+
+### Security
+- Validate input data trước khi gửi OpenAI
+- Sanitize response data
+- Rate limiting cho API calls
+
+### Cost Optimization
+- Sử dụng model phù hợp với use case
+- Tối ưu prompt length
+- Monitor token usage
+
+## Use Cases
+
+### 1. Water Analysis Use Cases
+- **Daily Hydration Check**: Kiểm tra lượng nước uống hàng ngày
+- **Weekly Progress Review**: Đánh giá tiến độ uống nước trong tuần
+- **Hydration Pattern Analysis**: Phân tích mô hình uống nước
+
+### 2. Profile Analysis Use Cases
+- **Health Assessment**: Đánh giá tổng quan sức khỏe
+- **Body Composition Analysis**: Phân tích thành phần cơ thể
+- **Health Risk Identification**: Xác định rủi ro sức khỏe
+
+### 3. Expert Analysis Use Cases
+- **Comprehensive Health Report**: Báo cáo sức khỏe toàn diện
+- **Nutritional Guidance**: Hướng dẫn dinh dưỡng
+- **Lifestyle Recommendations**: Khuyến nghị lối sống
+
+## Future Enhancements
+
+### Planned Features
+- **Multi-language Support**: Hỗ trợ nhiều ngôn ngữ
+- **Custom Analysis Types**: Cho phép tùy chỉnh loại phân tích
+- **Batch Analysis**: Phân tích hàng loạt
+- **Real-time Analysis**: Phân tích real-time
+
+### Integration Opportunities
+- **Notification System**: Gửi thông báo dựa trên phân tích
+- **Goal Tracking**: Theo dõi mục tiêu dựa trên AI recommendations
+- **Progress Visualization**: Hiển thị tiến độ qua biểu đồ 
