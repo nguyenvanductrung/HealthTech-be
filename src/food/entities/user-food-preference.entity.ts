@@ -8,7 +8,6 @@ import {
   JoinColumn,
   Index,
 } from 'typeorm';
-import { User } from '../../user/entities/user.entity';
 import { Food } from './food.entity';
 
 @Entity('user_food_preferences')
@@ -23,33 +22,23 @@ export class UserFoodPreference {
   @Column()
   foodId: number;
 
-  @Column({ type: 'int', default: 3 })
-  preferenceLevel: number; // 1-5: 1=dislike, 3=neutral, 5=like
+  /** Liked | Disliked | Allergic */
+  @Column({ type: 'varchar', default: 'Liked' })
+  type: string;
 
   @Column({ type: 'text', nullable: true })
-  dislikeReason?: string;
+  notes: string;
 
-  @Column({ type: 'boolean', default: false })
-  isAllergic: boolean;
+  @Column({ type: 'boolean', default: true })
+  isActive: boolean;
 
-  @Column({ type: 'text', nullable: true })
-  allergicReaction?: string;
-
-  @Column({ type: 'text', nullable: true })
-  notes?: string;
+  @ManyToOne(() => Food, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'foodId' })
+  food: Food;
 
   @CreateDateColumn()
   createdAt: Date;
 
   @UpdateDateColumn()
   updatedAt: Date;
-
-  // Relations
-  @ManyToOne(() => User, (user) => user.foodPreferences)
-  @JoinColumn({ name: 'userId' })
-  user: User;
-
-  @ManyToOne(() => Food, (food) => food.userPreferences)
-  @JoinColumn({ name: 'foodId' })
-  food: Food;
-} 
+}

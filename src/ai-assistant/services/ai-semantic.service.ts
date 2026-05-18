@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 
 // Helper function to safely serialize objects with circular references
 function safeStringify(obj: any, space?: number): string {
@@ -22,24 +23,29 @@ import { MediaAnalysisService } from './media-analysis.service';
 @Injectable()
 export class AISemanticService {
   private readonly logger = new Logger(AISemanticService.name);
-  private readonly openaiApiKey: string;
-  private readonly openaiModel: string;
-  private readonly openaiMaxTokens: number;
-  private readonly openaiTemperature: number;
-  private readonly openaiVisionModel: string;
-  private readonly openaiWhisperModel: string;
+  private genAI: GoogleGenerativeAI;
+  private model: any;
+  private readonly geminiModel: string;
 
   constructor(
     private configService: ConfigService,
     private mediaDetectionService: MediaDetectionService,
     private mediaAnalysisService: MediaAnalysisService
   ) {
-    this.openaiApiKey = this.configService.get<string>('OPENAI_API_KEY') || '';
-    this.openaiModel = this.configService.get<string>('OPENAI_MODEL', 'gpt-4o');
-    this.openaiMaxTokens = parseInt(this.configService.get<string>('OPENAI_MAX_TOKENS') || '1000', 10);
-    this.openaiTemperature = parseFloat(this.configService.get<string>('OPENAI_TEMPERATURE') || '0.1');
-    this.openaiVisionModel = this.configService.get<string>('OPENAI_VISION_MODEL', 'gpt-4-vision-preview');
-    this.openaiWhisperModel = this.configService.get<string>('OPENAI_WHISPER_MODEL', 'whisper-1');
+    const apiKey = this.configService.get<string>('GEMINI_API_KEY') || '';
+    this.geminiModel = this.configService.get<string>('GEMINI_MODEL', 'gemini-1.5-flash');
+    
+    if (apiKey) {
+      this.genAI = new GoogleGenerativeAI(apiKey);
+      this.model = this.genAI.getGenerativeModel({ 
+        model: this.geminiModel,
+        generationConfig: {
+          temperature: parseFloat(this.configService.get<string>('GEMINI_TEMPERATURE', '0.1')),
+          maxOutputTokens: parseInt(this.configService.get<string>('GEMINI_MAX_TOKENS', '1000'), 10),
+        }
+      });
+      this.logger.log(`Gemini initialized for Semantic Service with model: ${this.geminiModel}`);
+    }
   }
 
   async analyzeMessage(request: AIActionRequestDto, contentType?: string): Promise<AIActionResponseDto> {
@@ -76,8 +82,8 @@ export class AISemanticService {
       // 3. Tạo prompt cho AI với message đã xử lý
       const prompt = this.createAnalysisPrompt(processedMessage, request.context, mediaAnalysis);
       
-      // 4. Gọi OpenAI API
-      const aiResponse = await this.callOpenAI(prompt);
+      // 4. Gọi Gemini API
+      const aiResponse = await this.callGemini(prompt);
       
       // 5. Parse response từ AI
       const parsedResponse = this.parseAIResponse(aiResponse);
@@ -160,45 +166,23 @@ Nếu không phải action nào, trả về:
 }`;
   }
 
-  private async callOpenAI(prompt: string): Promise<string> {
+  private async callGemini(prompt: string): Promise<string> {
     try {
-      const requestBody = {
-        model: this.openaiModel,
-        messages: [
-          {
-            role: 'system',
-            content: 'Bạn là AI Assistant chuyên phân tích ý định người dùng cho hệ thống NutriWise. Luôn trả về JSON hợp lệ.'
-          },
-          {
-            role: 'user',
-            content: prompt
-          }
-        ],
-        max_tokens: this.openaiMaxTokens,
-        temperature: this.openaiTemperature,
-      };
-      
-      // Sử dụng fetch để gọi OpenAI API
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.openaiApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: safeStringify(requestBody),
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        this.logger.error(`OpenAI API error response: ${errorText}`);
-        throw new Error(`OpenAI API error: ${response.status} ${response.statusText} - ${errorText}`);
+      if (!this.model) {
+        throw new Error('Gemini model not initialized. Check your GEMINI_API_KEY.');
       }
 
-      const data = await response.json();
-      return data.choices[0]?.message?.content || '';
+      const systemInstruction = 'Bạn là AI Assistant chuyên phân tích ý định người dùng cho hệ thống NutriWise. Luôn trả về JSON hợp lệ.';
       
+      const result = await this.model.generateContent([
+        { text: systemInstruction },
+        { text: prompt }
+      ]);
+
+      const response = result.response;
+      return response.text();
     } catch (error) {
-      this.logger.error('Error calling OpenAI API:', error);
+      this.logger.error('Error calling Gemini API:', error);
       throw error;
     }
   }

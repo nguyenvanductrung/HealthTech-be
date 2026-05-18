@@ -4,9 +4,15 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  ManyToOne,
+  JoinColumn,
+  Index,
 } from 'typeorm';
+import { Food } from './food.entity';
 
-@Entity('pantry_foods')
+/** Tủ lạnh cá nhân — bảng available_foods */
+@Entity('available_foods')
+@Index(['userId', 'foodId'])
 export class PantryFood {
   @PrimaryGeneratedColumn()
   id: number;
@@ -17,16 +23,18 @@ export class PantryFood {
   @Column()
   foodId: number;
 
-  @Column({ 
-    type: 'decimal', 
-    precision: 8, 
-    scale: 2, 
-    default: 0
-  })
-  amount: number;
+  @Column({ type: 'float', default: 0 })
+  quantity: number;
 
-  @Column({ default: false })
-  isDeleted: boolean;
+  @Column({ type: 'varchar', default: 'g' })
+  unit: string;
+
+  @Column({ type: 'text', nullable: true })
+  notes: string;
+
+  @ManyToOne(() => Food, { onDelete: 'CASCADE', eager: false })
+  @JoinColumn({ name: 'foodId' })
+  food: Food;
 
   @CreateDateColumn()
   createdAt: Date;

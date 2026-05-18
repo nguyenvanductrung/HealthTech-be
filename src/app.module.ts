@@ -25,6 +25,8 @@ import { UserPlatform } from './ai-assistant/entities/user-platform.entity';
 import { ChatMessage } from './ai-assistant/entities/chat-message.entity';
 import { Food } from './food/entities/food.entity';
 import { UserFoodPreference } from './food/entities/user-food-preference.entity';
+import { PantryFood } from './food/entities/pantry-food.entity';
+import { FoodImageAnalysis } from './food/entities/food-image-analysis.entity';
 import { UserSettings } from './settings/entities/user-settings.entity';
 
 // Feature modules
@@ -71,6 +73,8 @@ import { SettingsModule } from './settings/settings.module';
         ChatMessage,
         Food,
         UserFoodPreference,
+        PantryFood,
+        FoodImageAnalysis,
         UserSettings,
       ],
       synchronize: true,

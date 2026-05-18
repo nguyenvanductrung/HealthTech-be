@@ -1,16 +1,17 @@
-import { IsNumber, IsOptional, Min } from 'class-validator';
-import { Type } from 'class-transformer';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreatePantryFoodDto {
-  @ApiProperty({ description: 'ID của thực phẩm' })
-  @IsNumber()
-  @Type(() => Number)
+  @IsInt()
   foodId: number;
 
-  @ApiPropertyOptional({ description: 'Số lượng thực phẩm', minimum: 0 })
-  @IsOptional()
+  @IsNumber()
   @Min(0)
-  @Type(() => Number)
-  amount?: number;
+  quantity: number;
+
+  @IsString()
+  unit: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }

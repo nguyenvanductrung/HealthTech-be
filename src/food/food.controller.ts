@@ -1,22 +1,43 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Patch,
-  Param,
+  Controller,
   Delete,
+  FileTypeValidator,
+  Get,
+  HttpException,
+  MaxFileSizeValidator,
+  Param,
+  ParseFilePipe,
+  ParseIntPipe,
+  Patch,
+  Post,
   Query,
-  Request,
+  UploadedFile,
   UseGuards,
-  BadRequestException,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
+
+// ─── Guards & Decorators ──────────────────────────────────────────────────────
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Role } from '../common/enums/role.enum';
+
+// ─── Services ─────────────────────────────────────────────────────────────────
 import { FoodService } from './food.service';
+import { GeminiService } from './gemini/gemini.service';
+
+// ─── DTOs ─────────────────────────────────────────────────────────────────────
 import { CreateFoodDto } from './dto/create-food.dto';
 import { UpdateFoodDto } from './dto/update-food.dto';
 import { FoodSearchDto } from './dto/food-search.dto';
@@ -24,217 +45,406 @@ import { CreateFoodPreferenceDto } from './dto/create-food-preference.dto';
 import { UpdateFoodPreferenceDto } from './dto/update-food-preference.dto';
 import { CreatePantryFoodDto } from './dto/create-pantry-food.dto';
 import { UpdatePantryFoodDto } from './dto/update-pantry-food.dto';
-import { Food, FoodCategory } from './entities/food.entity';
-import { UserFoodPreference } from './entities/user-food-preference.entity';
-// import { PantryItem } from './entities/pantry-item.entity';
-import { FoodResponseDto, FoodSearchResponseDto } from './dto/food-response.dto';
+import { AnalyzeFoodImageDto } from './dto/analyze-food-image.dto';
+import { AnalyzeMealNameDto } from './dto/analyze-meal-name.dto';
+import { ConfirmImageAnalysisDto } from './dto/confirm-image-analysis.dto';
 
-@ApiTags('Foods')
-@Controller('foods')
-@UseGuards(JwtAuthGuard, RolesGuard)
+// ─────────────────────────────────────────────────────────────────────────────
+
+@ApiTags('foods')
 @ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('foods')
 export class FoodController {
-  constructor(private readonly foodService: FoodService) {}
+  constructor(
+    private readonly foodService: FoodService,
+    private readonly geminiService: GeminiService,
+  ) {}
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // FOOD CRUD
+  // ═══════════════════════════════════════════════════════════════════════════
 
   @Post()
+  @UseGuards(RolesGuard)
   @Roles(Role.SystemAdmin)
-  @ApiOperation({ summary: 'Create a new food item' })
-  @ApiResponse({ status: 201, description: 'Food created successfully' })
-  create(@Body() createFoodDto: CreateFoodDto): Promise<Food> {
-    return this.foodService.create(createFoodDto);
+  @ApiOperation({ summary: 'Tạo thực phẩm mới (Admin only)' })
+  async createFood(@Body() dto: CreateFoodDto) {
+    try {
+      return await this.foodService.createFood(dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
-  // ==================== FOOD CRUD & SEARCH ====================
-  
   @Get()
-  @ApiOperation({ summary: 'Get all foods' })
-  @ApiResponse({ status: 200, description: 'List of all foods' })
-  findAll(): Promise<Food[]> {
-    return this.foodService.findAll();
+  @ApiOperation({ summary: 'Lấy danh sách thực phẩm (có phân trang, sort)' })
+  async findAll(@Query() dto: FoodSearchDto) {
+    try {
+      return await this.foodService.findAllFoods(dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
   @Get('search')
-  @ApiOperation({ summary: 'Search foods with filters' })
-  @ApiResponse({ status: 200, description: 'Search results', type: FoodSearchResponseDto })
-  search(@Query() searchDto: FoodSearchDto, @Request() req) {
-    return this.foodService.search(searchDto, req.user?.userId);
+  @ApiOperation({ summary: 'Tìm kiếm thực phẩm — ILIKE name/nameEn/keywords + filter category' })
+  async search(@Query() dto: FoodSearchDto) {
+    try {
+      return await this.foodService.searchFoods(dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
-
-
-
-
 
   @Get('category/:category')
-  @ApiOperation({ summary: 'Get foods by category' })
-  @ApiResponse({ status: 200, description: 'Foods in category' })
-  findByCategory(@Param('category') category: FoodCategory): Promise<Food[]> {
-    return this.foodService.findByCategory(category);
-  }
-
-
-
-  // Available Food Management
-  @Post('pantry')
-  @ApiOperation({ 
-    summary: 'Thêm thực phẩm vào tủ đồ',
-    description: 'Thêm thực phẩm vào tủ đồ của người dùng'
-  })
-  @ApiResponse({ 
-    status: 201, 
-    description: 'Thực phẩm đã được thêm vào tủ đồ',
-    type: Object
-  })
-  @ApiResponse({ status: 400, description: 'Dữ liệu không hợp lệ' })
-  @ApiResponse({ status: 401, description: 'Chưa xác thực' })
-  addPantryItem(
-    @Request() req,
-    @Body() createDto: CreatePantryFoodDto,
-  ): Promise<any> {
-    return this.foodService.addPantryItem(req.user.userId, createDto);
-  }
-
-  @Get('pantry')
-  @ApiOperation({ 
-    summary: 'Lấy danh sách tủ đồ',
-    description: 'Lấy tất cả thực phẩm trong tủ đồ của người dùng đang đăng nhập'
-  })
-  @ApiResponse({ 
-    status: 200, 
-    description: 'Danh sách thực phẩm trong tủ đồ',
-    type: [Object]
-  })
-  @ApiResponse({ status: 401, description: 'Chưa xác thực' })
-  getPantryItems(@Request() req): Promise<any[]> {
-    console.log('🔥 [DEBUG] GET /foods/pantry - User ID:', req.user.userId);
-    return this.foodService.getPantryItems(req.user.userId);
-  }
-
-  @Patch('pantry/:id')
-  @ApiOperation({ 
-    summary: 'Cập nhật thực phẩm trong tủ đồ',
-    description: 'Cập nhật thông tin của một thực phẩm trong tủ đồ'
-  })
-  @ApiResponse({ 
-    status: 200, 
-    description: 'Thực phẩm trong tủ đồ đã được cập nhật',
-    type: Object
-  })
-  @ApiResponse({ status: 404, description: 'Không tìm thấy thực phẩm trong tủ đồ' })
-  @ApiResponse({ status: 400, description: 'Dữ liệu không hợp lệ' })
-  @ApiResponse({ status: 401, description: 'Chưa xác thực' })
-  updatePantryItem(
-    @Request() req,
-    @Param('id') id: string,
-    @Body() updateDto: UpdatePantryFoodDto,
-  ): Promise<any> {
-    const pantryItemId = parseInt(id);
-    if (isNaN(pantryItemId)) {
-      throw new BadRequestException('ID không hợp lệ');
+  @ApiOperation({ summary: 'Lấy thực phẩm theo danh mục' })
+  async getByCategory(@Param('category') category: string) {
+    try {
+      return await this.foodService.getFoodsByCategory(category);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
     }
-    return this.foodService.updatePantryItem(req.user.userId, pantryItemId, updateDto);
   }
 
-  @Delete('pantry/:id')
-  @ApiOperation({ 
-    summary: 'Xóa thực phẩm khỏi tủ đồ',
-    description: 'Xóa một thực phẩm khỏi tủ đồ'
-  })
-  @ApiResponse({ status: 200, description: 'Thực phẩm đã được xóa khỏi tủ đồ' })
-  @ApiResponse({ status: 404, description: 'Không tìm thấy thực phẩm trong tủ đồ' })
-  @ApiResponse({ status: 401, description: 'Chưa xác thực' })
-  removePantryItem(@Request() req, @Param('id') id: string): Promise<void> {
-    const pantryItemId = parseInt(id);
-    if (isNaN(pantryItemId)) {
-      throw new BadRequestException('ID không hợp lệ');
-    }
-    return this.foodService.removePantryItem(req.user.userId, pantryItemId);
-  }
+  // ── Specific GET routes MUST come before ':id' to avoid route conflict ──────
 
-  // ==================== FOOD BY ID (MUST BE LAST) ====================
-  
-  @Get(':id')
-  @ApiOperation({ summary: 'Get food by ID' })
-  @ApiResponse({ status: 200, description: 'Food details', type: FoodResponseDto })
-  findOne(@Param('id') id: string, @Request() req) {
-    console.log('🔥 [DEBUG] GET /foods/:id - ID:', id);
-    return this.foodService.findOne(+id, req.user?.userId);
-  }
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PREFERENCES (prefix 'preferences' trước ':id')
+  // ═══════════════════════════════════════════════════════════════════════════
 
-  @Patch(':id')
-  @Roles(Role.SystemAdmin)
-  @ApiOperation({ summary: 'Update food' })
-  @ApiResponse({ status: 200, description: 'Food updated successfully' })
-  update(@Param('id') id: string, @Body() updateFoodDto: UpdateFoodDto): Promise<Food> {
-    return this.foodService.update(+id, updateFoodDto);
-  }
-
-  @Delete(':id')
-  @Roles(Role.SystemAdmin)
-  @ApiOperation({ summary: 'Delete food' })
-  @ApiResponse({ status: 200, description: 'Food deleted successfully' })
-  remove(@Param('id') id: string): Promise<void> {
-    return this.foodService.remove(+id);
-  }
-
-  // User Food Preferences
   @Post('preferences')
-  @ApiOperation({ summary: 'Create user food preference' })
-  @ApiResponse({ status: 201, description: 'Preference created successfully' })
-  createUserPreference(
-    @Request() req,
-    @Body() createDto: CreateFoodPreferenceDto,
-  ): Promise<UserFoodPreference> {
-    return this.foodService.createUserPreference(req.user.userId, createDto);
+  @ApiOperation({ summary: 'Tạo hoặc cập nhật sở thích thực phẩm của user' })
+  async createPreference(
+    @CurrentUser() user: any,
+    @Body() dto: CreateFoodPreferenceDto,
+  ) {
+    try {
+      return await this.foodService.createOrUpdatePreference(user.id || user.userId, dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
   @Get('preferences')
-  @ApiOperation({ summary: 'Get user food preferences' })
-  @ApiResponse({ status: 200, description: 'User preferences' })
-  getUserPreferences(@Request() req): Promise<UserFoodPreference[]> {
-    return this.foodService.getUserPreferences(req.user.userId);
+  @ApiOperation({ summary: 'Lấy toàn bộ sở thích thực phẩm của user hiện tại' })
+  async getPreferences(@CurrentUser() user: any) {
+    try {
+      return await this.foodService.getPreferences(user.id || user.userId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
   @Get('preferences/foods')
-  @ApiOperation({ summary: 'Get user food preferences by type' })
-  @ApiResponse({ status: 200, description: 'Food preferences by type' })
-  @ApiQuery({ name: 'type', required: true, enum: ['favorites', 'disliked', 'allergic'] })
-  getUserFoodPreferencesByType(@Request() req, @Query('type') type: string): Promise<Food[]> {
-    switch (type) {
-      case 'favorites':
-        return this.foodService.getUserFavoriteFoods(req.user.userId);
-      case 'disliked':
-        return this.foodService.getUserDislikedFoods(req.user.userId);
-      case 'allergic':
-        return this.foodService.getUserAllergicFoods(req.user.userId);
-      default:
-        throw new Error('Invalid preference type');
+  @ApiOperation({ summary: 'Lấy danh sách thực phẩm theo loại sở thích (Liked/Disliked/Allergic)' })
+  @ApiQuery({ name: 'type', enum: ['Liked', 'Disliked', 'Allergic'], required: true })
+  async getFoodsByType(
+    @CurrentUser() user: any,
+    @Query('type') type: string,
+  ) {
+    try {
+      return await this.foodService.getFoodsByPreferenceType(user.id || user.userId, type);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
     }
   }
 
   @Get('preferences/:foodId')
-  @ApiOperation({ summary: 'Get user preference for specific food' })
-  @ApiResponse({ status: 200, description: 'Food preference' })
-  getUserPreference(@Request() req, @Param('foodId') foodId: string): Promise<UserFoodPreference | null> {
-    return this.foodService.getUserPreference(req.user.userId, +foodId);
+  @ApiOperation({ summary: 'Lấy sở thích của user đối với 1 thực phẩm cụ thể' })
+  async getPreference(
+    @CurrentUser() user: any,
+    @Param('foodId', ParseIntPipe) foodId: number,
+  ) {
+    try {
+      return await this.foodService.getPreferenceByFoodId(user.id || user.userId, foodId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
   @Patch('preferences/:foodId')
-  @ApiOperation({ summary: 'Update user food preference' })
-  @ApiResponse({ status: 200, description: 'Preference updated successfully' })
-  updateUserPreference(
-    @Request() req,
-    @Param('foodId') foodId: string,
-    @Body() updateDto: UpdateFoodPreferenceDto,
-  ): Promise<UserFoodPreference> {
-    return this.foodService.updateUserPreference(req.user.userId, +foodId, updateDto);
+  @ApiOperation({ summary: 'Cập nhật sở thích thực phẩm của user' })
+  async updatePreference(
+    @CurrentUser() user: any,
+    @Param('foodId', ParseIntPipe) foodId: number,
+    @Body() dto: UpdateFoodPreferenceDto,
+  ) {
+    try {
+      return await this.foodService.updatePreference(user.id || user.userId, foodId, dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
   @Delete('preferences/:foodId')
-  @ApiOperation({ summary: 'Remove user food preference' })
-  @ApiResponse({ status: 200, description: 'Preference removed successfully' })
-  removeUserPreference(@Request() req, @Param('foodId') foodId: string): Promise<void> {
-    return this.foodService.removeUserPreference(req.user.userId, +foodId);
+  @ApiOperation({ summary: 'Xóa sở thích thực phẩm của user' })
+  async deletePreference(
+    @CurrentUser() user: any,
+    @Param('foodId', ParseIntPipe) foodId: number,
+  ) {
+    try {
+      return await this.foodService.deletePreference(user.id || user.userId, foodId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PANTRY (prefix 'pantry' trước ':id')
+  // ═══════════════════════════════════════════════════════════════════════════
 
-} 
+  @Post('pantry')
+  @ApiOperation({ summary: 'Thêm thực phẩm vào tủ lạnh cá nhân' })
+  async addToPantry(
+    @CurrentUser() user: any,
+    @Body() dto: CreatePantryFoodDto,
+  ) {
+    try {
+      return await this.foodService.addToPantry(user.id || user.userId, dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Get('pantry')
+  @ApiOperation({ summary: 'Lấy danh sách thực phẩm trong tủ lạnh (có JOIN thông tin food)' })
+  async getPantry(@CurrentUser() user: any) {
+    try {
+      return await this.foodService.getPantry(user.id || user.userId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Get('pantry/:id')
+  @ApiOperation({ summary: 'Lấy chi tiết 1 item trong tủ lạnh' })
+  async getPantryItem(
+    @CurrentUser() user: any,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    try {
+      return await this.foodService.getPantryItemById(user.id || user.userId, id);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Patch('pantry/:id')
+  @ApiOperation({ summary: 'Cập nhật số lượng/đơn vị thực phẩm trong tủ lạnh' })
+  async updatePantryItem(
+    @CurrentUser() user: any,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdatePantryFoodDto,
+  ) {
+    try {
+      return await this.foodService.updatePantryItem(user.id || user.userId, id, dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Delete('pantry/:id')
+  @ApiOperation({ summary: 'Xóa thực phẩm khỏi tủ lạnh cá nhân' })
+  async removeFromPantry(
+    @CurrentUser() user: any,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    try {
+      return await this.foodService.removeFromPantry(user.id || user.userId, id);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // IMAGE ANALYSIS (prefix 'image' trước ':id')
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  @Post('image/analyze')
+  @UseInterceptors(FileInterceptor('image'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Upload ảnh thực phẩm → Gemini AI nhận diện nguyên liệu tự động',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        image: { type: 'string', format: 'binary' },
+        notes: { type: 'string', description: 'Ghi chú thêm (không bắt buộc)' },
+      },
+      required: ['image'],
+    },
+  })
+  async analyzeImage(
+    @CurrentUser() user: any,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new MaxFileSizeValidator({ maxSize: 10 * 1024 * 1024 }), // 10MB
+          new FileTypeValidator({ fileType: /image\/(jpeg|png|webp)/ }),
+        ],
+      }),
+    )
+    file: Express.Multer.File,
+    @Body() _dto: AnalyzeFoodImageDto,
+  ) {
+    try {
+      return await this.geminiService.processImageUpload(file, user.id || user.userId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Post('image/confirm/:id')
+  @ApiOperation({
+    summary: 'Xác nhận kết quả AI → tự động thêm nguyên liệu vào tủ lạnh',
+  })
+  async confirmAnalysis(
+    @CurrentUser() user: any,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ConfirmImageAnalysisDto,
+  ) {
+    try {
+      return await this.foodService.confirmAnalysis(
+        id,
+        user.id || user.userId,
+        dto.confirmedIngredients,
+      );
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Get('image/history')
+  @ApiOperation({ summary: 'Lịch sử phân tích ảnh của user (có phân trang)' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getAnalysisHistory(
+    @CurrentUser() user: any,
+    @Query('page') page = 1,
+    @Query('limit') limit = 10,
+  ) {
+    try {
+      return await this.foodService.getAnalysisHistory(
+        user.id || user.userId,
+        Number(page),
+        Number(limit),
+      );
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Delete('image/:id')
+  @ApiOperation({ summary: 'Xóa 1 bản ghi phân tích ảnh' })
+  async deleteAnalysis(
+    @CurrentUser() user: any,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    try {
+      return await this.foodService.deleteAnalysis(id, user.id || user.userId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // MEAL NAME ANALYSIS (prefix 'meal' trước ':id')
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  @Post('meal/analyze')
+  @ApiOperation({
+    summary: 'Nhập tên món ăn → AI liệt kê nguyên liệu cần có (+ gợi ý matchedFoodId)',
+  })
+  async analyzeMeal(
+    @CurrentUser() user: any,
+    @Body() dto: AnalyzeMealNameDto,
+  ) {
+    try {
+      // 1. Gọi Gemini phân tích tên món
+      const result = await this.geminiService.analyzeMealIngredients(
+        dto.mealName,
+        dto.notes,
+      );
+
+      // 2. Fuzzy match để gán matchedFoodId → FE dùng cho confirm modal
+      const names = result.ingredients.map((ing) => ing.name);
+      const matchMap = await this.foodService.fuzzyMatchFoods(names);
+
+      const enrichedIngredients = result.ingredients.map((ing) => ({
+        ...ing,
+        matchedFoodId: matchMap.get(ing.name)?.id ?? null,
+      }));
+
+      return { ...result, ingredients: enrichedIngredients };
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // FOOD CRUD — ':id' routes cuối cùng để tránh conflict
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Lấy chi tiết 1 thực phẩm theo ID' })
+  async findOne(@Param('id', ParseIntPipe) id: number) {
+    try {
+      return await this.foodService.findFoodById(id);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SystemAdmin)
+  @ApiOperation({ summary: 'Cập nhật thông tin thực phẩm (Admin only)' })
+  async update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateFoodDto,
+  ) {
+    try {
+      return await this.foodService.updateFood(id, dto);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles(Role.SystemAdmin)
+  @ApiOperation({ summary: 'Xóa mềm thực phẩm — set isDeleted=true (Admin only)' })
+  async remove(@Param('id', ParseIntPipe) id: number) {
+    try {
+      return await this.foodService.softDeleteFood(id);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw err;
+    }
+  }
+}

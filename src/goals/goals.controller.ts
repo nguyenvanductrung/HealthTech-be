@@ -22,7 +22,7 @@ import { Goal, GoalStatus, GoalType } from './entities/goal.entity';
 @UseGuards(JwtAuthGuard)
 @Controller('goals')
 export class GoalsController {
-  constructor(private readonly goalsService: GoalsService) {}
+  constructor(private readonly goalsService: GoalsService) { }
 
   @Post()
   @ApiOperation({ summary: 'Tạo mục tiêu mới' })

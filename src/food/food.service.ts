@@ -1,10 +1,22 @@
-import { Injectable, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Like, ILike, In, Between } from 'typeorm';
-import { Food, FoodCategory } from './entities/food.entity';
-import { UserFoodPreference } from './entities/user-food-preference.entity';
-// import { PantryItem } from './entities/pantry-item.entity';
+import { In, Repository } from 'typeorm';
 
+// ─── Entities ─────────────────────────────────────────────────────────────────
+import { Food } from './entities/food.entity';
+import { UserFoodPreference } from './entities/user-food-preference.entity';
+import { PantryFood } from './entities/pantry-food.entity';
+import {
+  FoodImageAnalysis,
+  FoodImageAnalysisStatus,
+} from './entities/food-image-analysis.entity';
+
+// ─── DTOs ─────────────────────────────────────────────────────────────────────
 import { CreateFoodDto } from './dto/create-food.dto';
 import { UpdateFoodDto } from './dto/update-food.dto';
 import { FoodSearchDto } from './dto/food-search.dto';
@@ -12,445 +24,393 @@ import { CreateFoodPreferenceDto } from './dto/create-food-preference.dto';
 import { UpdateFoodPreferenceDto } from './dto/update-food-preference.dto';
 import { CreatePantryFoodDto } from './dto/create-pantry-food.dto';
 import { UpdatePantryFoodDto } from './dto/update-pantry-food.dto';
-import { FoodResponseDto, FoodSearchResponseDto } from './dto/food-response.dto';
 
-import { FoodAiService } from './services/food-ai.service';
+// ─────────────────────────────────────────────────────────────────────────────
 
 @Injectable()
 export class FoodService {
   private readonly logger = new Logger(FoodService.name);
-  
+
   constructor(
     @InjectRepository(Food)
-    private foodRepository: Repository<Food>,
-    @InjectRepository(UserFoodPreference)
-    private userFoodPreferenceRepository: Repository<UserFoodPreference>,
-    // @InjectRepository(PantryItem)
-    // private pantryRepository: Repository<PantryItem>,
+    private readonly foodRepo: Repository<Food>,
 
-    private foodAiService: FoodAiService,
+    @InjectRepository(UserFoodPreference)
+    private readonly preferenceRepo: Repository<UserFoodPreference>,
+
+    @InjectRepository(PantryFood)
+    private readonly pantryRepo: Repository<PantryFood>,
+
+    @InjectRepository(FoodImageAnalysis)
+    private readonly analysisRepo: Repository<FoodImageAnalysis>,
   ) {}
 
-  async create(createFoodDto: CreateFoodDto): Promise<Food> {
-    const food = new Food();
-    Object.assign(food, createFoodDto);
-    return await this.foodRepository.save(food);
+  // ═══════════════════════════════════════════════════════════════════════════
+  // FOOD CRUD
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async createFood(dto: CreateFoodDto): Promise<Food> {
+    const food = this.foodRepo.create(dto as Partial<Food>);
+    return this.foodRepo.save(food);
   }
 
-  async findAll(): Promise<Food[]> {
-    return await this.foodRepository.find({
+  async findAllFoods(dto: FoodSearchDto): Promise<{
+    data: Food[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const { page = 1, limit = 20, sortBy = 'name', sortOrder = 'ASC' } = dto;
+
+    const [data, total] = await this.foodRepo.findAndCount({
       where: { isDeleted: false },
-      order: { name: 'ASC' },
+      order: { [sortBy]: sortOrder },
+      skip: (page - 1) * limit,
+      take: limit,
     });
+
+    return { data, total, page, limit };
   }
 
-  async findOne(id: number, userId?: number): Promise<FoodResponseDto> {
-    // Validate id
-    if (!id || isNaN(id)) {
-      throw new BadRequestException('ID thực phẩm không hợp lệ');
-    }
-    
-    const food = await this.foodRepository.findOne({
-      where: { id, isDeleted: false },
-      relations: ['userPreferences'],
-    });
-    if (!food) {
-      throw new NotFoundException(`Food with ID ${id} not found`);
-    }
-
-    // Enrich with user data
-    const enrichedFoods = await this.enrichFoodsWithUserData([food], userId);
-    return enrichedFoods[0];
-  }
-
-  async update(id: number, updateFoodDto: UpdateFoodDto): Promise<Food> {
-    // Get original food for update
-    const food = await this.foodRepository.findOne({
+  async findFoodById(id: number): Promise<Food> {
+    const food = await this.foodRepo.findOne({
       where: { id, isDeleted: false },
     });
     if (!food) {
-      throw new NotFoundException(`Food with ID ${id} not found`);
+      throw new NotFoundException(`Không tìm thấy thực phẩm với ID: ${id}`);
     }
-    
-    Object.assign(food, updateFoodDto);
-    return await this.foodRepository.save(food);
+    return food;
   }
 
-  async remove(id: number): Promise<void> {
-    const food = await this.foodRepository.findOne({
-      where: { id, isDeleted: false },
-    });
-    if (!food) {
-      throw new NotFoundException(`Food with ID ${id} not found`);
-    }
+  async updateFood(id: number, dto: UpdateFoodDto): Promise<Food> {
+    const food = await this.findFoodById(id);
+    Object.assign(food, dto);
+    return this.foodRepo.save(food);
+  }
+
+  async softDeleteFood(id: number): Promise<void> {
+    const food = await this.findFoodById(id);
     food.isDeleted = true;
-    await this.foodRepository.save(food);
+    await this.foodRepo.save(food);
   }
 
-  async search(searchDto: FoodSearchDto, userId?: number) {
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SEARCH
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async searchFoods(
+    dto: FoodSearchDto,
+  ): Promise<{ data: Food[]; total: number }> {
     const {
       query,
-      categories,
-      categoryName,
-      brand,
-      hasAllergens,
-      minCalories,
-      maxCalories,
-      minProtein,
-      maxProtein,
+      category,
+      sortBy = 'name',
+      sortOrder = 'ASC',
       page = 1,
-      limit = 10,
-      forceAI = false,
-    } = searchDto;
+      limit = 20,
+    } = dto;
 
-    // Ensure page and limit are valid numbers from the start
-    const validPage = Math.max(1, Math.floor(Number(page)) || 1);
-    const validLimit = Math.max(1, Math.min(100, Math.floor(Number(limit)) || 10));
-
-    // Debug logging
-    this.logger.log(`Search parameters:`, {
-      query,
-      page: page,
-      limit: limit,
-      validPage,
-      validLimit,
-      minCalories,
-      maxCalories,
-      minProtein,
-      maxProtein,
-      forceAI
-    });
-
-    const queryBuilder = this.foodRepository
+    const qb = this.foodRepo
       .createQueryBuilder('food')
       .where('food.isDeleted = :isDeleted', { isDeleted: false });
 
-    // Search by query with regex support
+    // Full-text search trên name, nameEn và keywords array
     if (query) {
-      const searchTerms = query.toLowerCase().split(/\s+/).filter(term => term.length > 0);
-      
-      if (searchTerms.length > 0) {
-        const parameters: any = {};
-        
-        // Build search conditions
-        let searchCondition = '(LOWER(food.name) LIKE LOWER(:nameQuery) OR LOWER(food.nameEn) LIKE LOWER(:nameQuery) OR LOWER(food.brand) LIKE LOWER(:nameQuery))';
-        parameters.nameQuery = `%${query}%`;
-        
-        // Add category search
-        searchCondition += ' OR EXISTS (SELECT 1 FROM unnest(food.categories) AS cat WHERE LOWER(cat::text) LIKE LOWER(:categoryQuery))';
-        parameters.categoryQuery = `%${query}%`;
-        
-        // Add keywords search
-        searchTerms.forEach((term, index) => {
-          searchCondition += ` OR EXISTS (
-            SELECT 1 FROM unnest(food.keywords) AS keyword 
-            WHERE LOWER(keyword) LIKE LOWER(:keyword${index})
-          )`;
-          parameters[`keyword${index}`] = `%${term}%`;
-        });
-        
-        queryBuilder.andWhere(`(${searchCondition})`, parameters);
-      }
+      qb.andWhere(
+        `(
+          food.name    ILIKE :q
+          OR food.nameEn ILIKE :q
+          OR :rawQuery = ANY(food.keywords)
+        )`,
+        { q: `%${query}%`, rawQuery: query },
+      );
     }
 
-    // Filter by categories
-    if (categories) {
-      const categoryArray = categories.split(',').map(cat => cat.trim()).filter(cat => cat);
-      if (categoryArray.length > 0) {
-        queryBuilder.andWhere('food.categories && :categories', { categories: categoryArray });
-      }
+    // Filter theo category (array overlap với ANY)
+    if (category) {
+      qb.andWhere(':category = ANY(food.categories)', { category });
     }
 
-    // Filter by category name (search in category enum)
-    if (categoryName) {
-      queryBuilder.andWhere('EXISTS (SELECT 1 FROM unnest(food.categories) AS cat WHERE LOWER(cat::text) LIKE LOWER(:categoryName))', { 
-        categoryName: `%${categoryName}%` 
-      });
-    }
+    qb.orderBy(`food.${sortBy}`, sortOrder)
+      .skip((page - 1) * limit)
+      .take(limit);
 
-    // Filter by brand
-    if (brand) {
-      queryBuilder.andWhere('LOWER(food.brand) LIKE LOWER(:brand)', { brand: `%${brand}%` });
-    }
+    const [data, total] = await qb.getManyAndCount();
+    return { data, total };
+  }
 
-    // Filter by allergens
-    if (hasAllergens && hasAllergens.length > 0) {
-      queryBuilder.andWhere('food.allergens && :allergens', { allergens: hasAllergens });
-    }
-
-    // Filter by calories range
-    if (minCalories !== undefined && !isNaN(minCalories) && minCalories >= 0) {
-      queryBuilder.andWhere('food.calories >= :minCalories', { minCalories });
-    }
-    if (maxCalories !== undefined && !isNaN(maxCalories) && maxCalories >= 0) {
-      queryBuilder.andWhere('food.calories <= :maxCalories', { maxCalories });
-    }
-
-    // Filter by protein range
-    if (minProtein !== undefined && !isNaN(minProtein) && minProtein >= 0) {
-      queryBuilder.andWhere('food.protein >= :minProtein', { minProtein });
-    }
-    if (maxProtein !== undefined && !isNaN(maxProtein) && maxProtein >= 0) {
-      queryBuilder.andWhere('food.protein <= :maxProtein', { maxProtein });
-    }
-
-    // Count total
-    const total = await queryBuilder.getCount();
-
-    // Get paginated results
-    const foods = await queryBuilder
+  async getFoodsByCategory(category: string): Promise<Food[]> {
+    return this.foodRepo
+      .createQueryBuilder('food')
+      .where('food.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere(':category = ANY(food.categories)', { category })
       .orderBy('food.name', 'ASC')
-      .skip((validPage - 1) * validLimit)
-      .take(validLimit)
       .getMany();
+  }
 
-    // Enrich foods with user-specific data if userId is provided
-    const enrichedFoods = await this.enrichFoodsWithUserData(foods, userId);
+  /**
+   * Fuzzy-match danh sách tên thực phẩm tiếng Việt.
+   * Input : ['cà chua', 'hành tây', 'thịt bò']
+   * Output: Map { 'cà chua' => Food, 'hành tây' => Food, 'thịt bò' => null }
+   */
+  async fuzzyMatchFoods(names: string[]): Promise<Map<string, Food | null>> {
+    const result = new Map<string, Food | null>();
 
-    // If forceAI is true or no results found and there's a query, try AI generation
-    if ((forceAI || foods.length === 0) && query) {
-      if (forceAI) {
-        this.logger.log(`Force AI generation for query: "${query}"`);
-      } else {
-        this.logger.log(`No foods found for query: "${query}", trying AI generation...`);
-      }
-      
-      const aiGeneratedFood = await this.foodAiService.generateFoodFromQuery(query, this.foodRepository);
-      if (aiGeneratedFood) {
-        this.logger.log(`AI generated food: ${aiGeneratedFood.name}`);
-        
-        // Always check if food with similar name already exists (for both forceAI and normal search)
-        const existingFood = await this.foodRepository
+    await Promise.all(
+      names.map(async (name) => {
+        const food = await this.foodRepo
           .createQueryBuilder('food')
           .where('food.isDeleted = :isDeleted', { isDeleted: false })
           .andWhere(
-            '(LOWER(food.name) = LOWER(:name) OR LOWER(food.nameEn) = LOWER(:nameEn) OR LOWER(food.name) LIKE LOWER(:nameLike) OR LOWER(food.nameEn) LIKE LOWER(:nameLike))',
-            {
-              name: aiGeneratedFood.name,
-              nameEn: aiGeneratedFood.nameEn,
-              nameLike: `%${aiGeneratedFood.name}%`
-            }
+            '(food.name ILIKE :q OR food.nameEn ILIKE :q)',
+            { q: `%${name}%` },
           )
+          .orderBy('food.name', 'ASC')
           .getOne();
 
-        if (existingFood) {
-          this.logger.log(`Food with similar name already exists: ${existingFood.name}`);
-          return {
-            foods: [existingFood],
-            total: 1,
-            page: validPage,
-            limit: validLimit,
-            totalPages: 1,
-          };
-        }
+        result.set(name, food ?? null);
+      }),
+    );
 
-        // Save to database only if no similar food exists
-        const savedFood = await this.foodRepository.save(aiGeneratedFood);
-        const enrichedFoods = await this.enrichFoodsWithUserData([savedFood], userId);
-        return {
-          foods: enrichedFoods,
-          total: 1,
-          page: validPage,
-          limit: validLimit,
-          totalPages: 1,
-        };
-      } else {
-        this.logger.log(`AI failed to generate food for query: "${query}"`);
-      }
-    }
-
-    return {
-      foods: enrichedFoods,
-      total,
-      page: validPage,
-      limit: validLimit,
-      totalPages: Math.ceil(total / validLimit),
-    };
+    return result;
   }
 
-  async findByCategory(category: FoodCategory): Promise<Food[]> {
-    return await this.foodRepository
-      .createQueryBuilder('food')
-      .where('food.isDeleted = :isDeleted', { isDeleted: false })
-      .andWhere('food.categories && :category', { category: [category] })
-      .orderBy('food.name', 'ASC')
-      .getMany();
-  }
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PREFERENCES
+  // ═══════════════════════════════════════════════════════════════════════════
 
-  // User Food Preferences
-  async createUserPreference(userId: number, createDto: CreateFoodPreferenceDto): Promise<UserFoodPreference> {
-    // Check if preference already exists
-    const existingPreference = await this.userFoodPreferenceRepository.findOne({
-      where: { userId, foodId: createDto.foodId },
-    });
-
-    if (existingPreference) {
-      throw new BadRequestException('User preference for this food already exists');
-    }
-
-    // Check if food exists
-    const food = await this.foodRepository.findOne({
-      where: { id: createDto.foodId, isDeleted: false },
-    });
-    if (!food) {
-      throw new NotFoundException(`Food with ID ${createDto.foodId} not found`);
-    }
-
-    const preference = new UserFoodPreference();
-    Object.assign(preference, {
-      ...createDto,
-      userId,
-    });
-
-    return await this.userFoodPreferenceRepository.save(preference);
-  }
-
-  async updateUserPreference(
+  async createOrUpdatePreference(
     userId: number,
-    foodId: number,
-    updateDto: UpdateFoodPreferenceDto,
+    dto: CreateFoodPreferenceDto,
   ): Promise<UserFoodPreference> {
-    const preference = await this.userFoodPreferenceRepository.findOne({
-      where: { userId, foodId },
+    // Upsert: nếu đã tồn tại thì update, chưa có thì tạo mới
+    const existing = await this.preferenceRepo.findOne({
+      where: { userId, foodId: dto.foodId },
     });
 
-    if (!preference) {
-      throw new NotFoundException('User preference not found');
+    if (existing) {
+      Object.assign(existing, dto);
+      return this.preferenceRepo.save(existing);
     }
 
-    Object.assign(preference, updateDto);
-    return await this.userFoodPreferenceRepository.save(preference);
+    const preference = this.preferenceRepo.create({ userId, ...dto });
+    return this.preferenceRepo.save(preference);
   }
 
-  async removeUserPreference(userId: number, foodId: number): Promise<void> {
-    const preference = await this.userFoodPreferenceRepository.findOne({
-      where: { userId, foodId },
-    });
-
-    if (!preference) {
-      throw new NotFoundException('User preference not found');
-    }
-
-    await this.userFoodPreferenceRepository.remove(preference);
-  }
-
-  async getUserPreferences(userId: number): Promise<UserFoodPreference[]> {
-    return await this.userFoodPreferenceRepository.find({
-      where: { userId },
+  async getPreferences(userId: number): Promise<UserFoodPreference[]> {
+    return this.preferenceRepo.find({
+      where: { userId, isActive: true },
       relations: ['food'],
       order: { updatedAt: 'DESC' },
     });
   }
 
-  async getUserPreference(userId: number, foodId: number): Promise<UserFoodPreference | null> {
-    return await this.userFoodPreferenceRepository.findOne({
+  async getPreferenceByFoodId(
+    userId: number,
+    foodId: number,
+  ): Promise<UserFoodPreference | null> {
+    return this.preferenceRepo.findOne({
       where: { userId, foodId },
       relations: ['food'],
     });
   }
 
-  async getUserAllergicFoods(userId: number): Promise<Food[]> {
-    const preferences = await this.userFoodPreferenceRepository.find({
-      where: { userId, isAllergic: true },
-      relations: ['food'],
+  async updatePreference(
+    userId: number,
+    foodId: number,
+    dto: UpdateFoodPreferenceDto,
+  ): Promise<UserFoodPreference> {
+    const pref = await this.preferenceRepo.findOne({
+      where: { userId, foodId },
     });
-    return preferences.map(pref => pref.food);
+    if (!pref) {
+      throw new NotFoundException(`Không tìm thấy sở thích cho foodId: ${foodId}`);
+    }
+    Object.assign(pref, dto);
+    return this.preferenceRepo.save(pref);
   }
 
-  // Pantry Management - Temporarily disabled due to entity metadata issue
-  async addPantryItem(userId: number, createDto: CreatePantryFoodDto): Promise<any> {
-    throw new BadRequestException('Pantry functionality temporarily disabled');
+  async deletePreference(userId: number, foodId: number): Promise<void> {
+    const pref = await this.preferenceRepo.findOne({
+      where: { userId, foodId },
+    });
+    if (!pref) {
+      throw new NotFoundException(`Không tìm thấy sở thích cho foodId: ${foodId}`);
+    }
+    await this.preferenceRepo.remove(pref);
+  }
+
+  async getFoodsByPreferenceType(
+    userId: number,
+    type: string,
+  ): Promise<Food[]> {
+    const prefs = await this.preferenceRepo.find({
+      where: { userId, type, isActive: true },
+      relations: ['food'],
+    });
+    return prefs.map((p) => p.food).filter(Boolean);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PANTRY
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async addToPantry(
+    userId: number,
+    dto: CreatePantryFoodDto,
+  ): Promise<PantryFood> {
+    // Kiểm tra thực phẩm tồn tại trước khi thêm
+    await this.findFoodById(dto.foodId);
+
+    const item = this.pantryRepo.create({ userId, ...dto });
+    return this.pantryRepo.save(item);
+  }
+
+  async getPantry(userId: number): Promise<(PantryFood & { food: Food })[]> {
+    const items = await this.pantryRepo
+      .createQueryBuilder('pantry')
+      .leftJoinAndSelect('pantry.food', 'food')
+      .where('pantry.userId = :userId', { userId })
+      .andWhere('food.isDeleted = :isDeleted', { isDeleted: false })
+      .orderBy('pantry.createdAt', 'DESC')
+      .getMany();
+
+    return items as (PantryFood & { food: Food })[];
+  }
+
+  async getPantryItemById(userId: number, id: number): Promise<PantryFood> {
+    const item = await this.pantryRepo.findOne({
+      where: { id, userId },
+      relations: ['food'],
+    });
+    if (!item) {
+      throw new NotFoundException(`Không tìm thấy pantry item với ID: ${id}`);
+    }
+    return item;
   }
 
   async updatePantryItem(
     userId: number,
-    pantryItemId: number,
-    updateDto: UpdatePantryFoodDto,
-  ): Promise<any> {
-    throw new BadRequestException('Pantry functionality temporarily disabled');
+    id: number,
+    dto: UpdatePantryFoodDto,
+  ): Promise<PantryFood> {
+    const item = await this.getPantryItemById(userId, id);
+    Object.assign(item, dto);
+    return this.pantryRepo.save(item);
   }
 
-  async removePantryItem(userId: number, pantryItemId: number): Promise<void> {
-    throw new BadRequestException('Pantry functionality temporarily disabled');
-  }
-
-  async getPantryItems(userId: number): Promise<any[]> {
-    console.log('🔥 [DEBUG] getPantryItems called with userId:', userId);
-    // Temporarily return empty array
-    return [];
-  }
-
-  // Enhanced User Preferences with Favorite/Dislike
-  async getUserFavoriteFoods(userId: number): Promise<Food[]> {
-    const preferences = await this.userFoodPreferenceRepository.find({
-      where: { userId, preferenceLevel: 5 },
-      relations: ['food'],
-    });
-    return preferences.map(pref => pref.food);
-  }
-
-  async getUserDislikedFoods(userId: number): Promise<Food[]> {
-    const preferences = await this.userFoodPreferenceRepository.find({
-      where: { userId, preferenceLevel: 1 },
-      relations: ['food'],
-    });
-    return preferences.map(pref => pref.food);
-  }
-
-  async getUserNeutralFoods(userId: number): Promise<Food[]> {
-    const preferences = await this.userFoodPreferenceRepository.find({
-      where: { userId, preferenceLevel: 3 },
-      relations: ['food'],
-    });
-    return preferences.map(pref => pref.food);
+  async removeFromPantry(userId: number, id: number): Promise<void> {
+    const item = await this.getPantryItemById(userId, id);
+    await this.pantryRepo.remove(item);
   }
 
   /**
-   * Enrich foods with user-specific data (preferences only, pantry temporarily disabled)
+   * Thêm nhiều món vào tủ lạnh cùng lúc (dùng trong flow confirm AI).
+   * Dùng Promise.all để insert song song.
    */
-  private async enrichFoodsWithUserData(foods: Food[], userId?: number): Promise<FoodResponseDto[]> {
-    if (!userId || foods.length === 0) {
-      // Return foods without user data if no userId provided
-      return foods.map(food => ({
-        ...food,
-        isInPantry: false,
-        pantryAmount: undefined,
-        rating: undefined,
-        dislikeReason: undefined,
-        isAllergic: false,
-        allergicReaction: undefined,
-        notes: undefined,
-      }));
-    }
-
-    // Get food IDs
-    const foodIds = foods.map(food => food.id);
-
-    // Get user preferences for these foods
-    const userPreferences = await this.userFoodPreferenceRepository.find({
-      where: { userId, foodId: In(foodIds) },
-    });
-
-    // Create map for quick lookup
-    const preferenceMap = new Map(
-      userPreferences.map(pref => [pref.foodId, pref])
+  async bulkAddToPantry(
+    userId: number,
+    items: CreatePantryFoodDto[],
+  ): Promise<PantryFood[]> {
+    const saved = await Promise.all(
+      items.map((dto) => this.addToPantry(userId, dto)),
     );
-
-    // Enrich each food with user data
-    return foods.map(food => {
-      const preference = preferenceMap.get(food.id);
-
-      return {
-        ...food,
-        isInPantry: false, // Temporarily disabled
-        pantryAmount: undefined, // Temporarily disabled
-        rating: preference?.preferenceLevel,
-        dislikeReason: preference?.dislikeReason,
-        isAllergic: preference?.isAllergic || false,
-        allergicReaction: preference?.allergicReaction,
-        notes: preference?.notes,
-      };
-    });
+    return saved;
   }
 
-} 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // IMAGE ANALYSIS
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async saveAnalysisResult(data: {
+    userId: number;
+    imageUrl: string;
+    detectedIngredients: any[];
+    rawAiResponse: any;
+    processingTimeMs: number;
+  }): Promise<FoodImageAnalysis> {
+    const analysis = this.analysisRepo.create({
+      userId: data.userId,
+      imageUrl: data.imageUrl,
+      detectedIngredients: data.detectedIngredients,
+      rawAiResponse: data.rawAiResponse,
+      processingTimeMs: data.processingTimeMs,
+      status: FoodImageAnalysisStatus.PENDING,
+    });
+    return this.analysisRepo.save(analysis);
+  }
+
+  async getAnalysisById(
+    id: number,
+    userId: number,
+  ): Promise<FoodImageAnalysis> {
+    const analysis = await this.analysisRepo.findOne({ where: { id } });
+
+    if (!analysis) {
+      throw new NotFoundException(`Không tìm thấy kết quả phân tích ID: ${id}`);
+    }
+    if (analysis.userId !== userId) {
+      throw new ForbiddenException('Bạn không có quyền truy cập kết quả này');
+    }
+    return analysis;
+  }
+
+  async confirmAnalysis(
+    id: number,
+    userId: number,
+    confirmedIngredients: Array<{
+      foodId?: number;
+      name: string;
+      quantity: number;
+      unit: string;
+    }>,
+  ): Promise<{ analysis: FoodImageAnalysis; addedToPantry: PantryFood[] }> {
+    // 1. Validate ownership
+    const analysis = await this.getAnalysisById(id, userId);
+
+    // 2. Map confirmedIngredients → CreatePantryFoodDto[]
+    //    Chỉ thêm những nguyên liệu đã match được foodId
+    const pantryDtos: CreatePantryFoodDto[] = confirmedIngredients
+      .filter((ing) => ing.foodId !== undefined && ing.foodId !== null)
+      .map((ing) => ({
+        foodId: ing.foodId as number,
+        quantity: ing.quantity,
+        unit: ing.unit,
+        notes: ing.name,
+      }));
+
+    // 3. Bulk add to pantry
+    const addedToPantry = await this.bulkAddToPantry(userId, pantryDtos);
+
+    // 4. Update analysis record
+    analysis.status = FoodImageAnalysisStatus.CONFIRMED;
+    analysis.confirmedIngredients = confirmedIngredients;
+    const savedAnalysis = await this.analysisRepo.save(analysis);
+
+    this.logger.log(
+      `Analysis #${id} confirmed — added ${addedToPantry.length} items to pantry for user ${userId}`,
+    );
+
+    // 5. Return both
+    return { analysis: savedAnalysis, addedToPantry };
+  }
+
+  async getAnalysisHistory(
+    userId: number,
+    page: number,
+    limit: number,
+  ): Promise<{ data: FoodImageAnalysis[]; total: number }> {
+    const [data, total] = await this.analysisRepo.findAndCount({
+      where: { userId },
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return { data, total };
+  }
+
+  async deleteAnalysis(id: number, userId: number): Promise<void> {
+    const analysis = await this.getAnalysisById(id, userId);
+    await this.analysisRepo.remove(analysis);
+  }
+}

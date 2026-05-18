@@ -5,95 +5,72 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
-  ManyToMany,
-  Index,
 } from 'typeorm';
-import { UserFoodPreference } from './user-food-preference.entity';
 
-export enum FoodCategory {
-  Meat = 'Meat',
-  Fish = 'Fish',
-  Vegetables = 'Vegetables',
-  Fruits = 'Fruits',
-  Grains = 'Grains',
-  Dairy = 'Dairy',
-  Nuts = 'Nuts',
-  Legumes = 'Legumes',
-  Spices = 'Spices',
-  Beverages = 'Beverages',
-  Processed = 'Processed',
-  Other = 'Other',
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface ServingSize {
+  size: number;
+  unit: string;
+  description: string;
 }
 
-export enum CookingMethod {
-  Raw = 'Raw',
-  Boiled = 'Boiled',
-  Steamed = 'Steamed',
-  Grilled = 'Grilled',
-  Fried = 'Fried',
-  Baked = 'Baked',
-  StirFried = 'StirFried',
-  SlowCooked = 'SlowCooked',
-  Other = 'Other',
-}
+// ─── Entity ───────────────────────────────────────────────────────────────────
 
 @Entity('foods')
-@Index(['name', 'brand'])
-@Index(['categories'])
 export class Food {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ type: 'varchar', length: 255 })
+  @Column({ type: 'varchar' })
   name: string;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  nameEn?: string;
+  @Column({ type: 'varchar', nullable: true })
+  nameEn: string;
 
-  @Column({
-    type: 'enum',
-    enum: FoodCategory,
-    array: true,
-    default: [FoodCategory.Other],
-  })
-  categories: FoodCategory[];
+  @Column({ type: 'text', array: true, default: '{}' })
+  categories: string[];
 
-  @Column({ type: 'varchar', length: 100, nullable: true })
-  brand?: string;
+  @Column({ type: 'varchar', nullable: true })
+  brand: string;
 
-  @Column({ type: 'jsonb', default: [] })
-  servingSizes: Array<{
-    size: number;
-    unit: string;
-    description?: string;
-  }>;
+  /** Multiple serving size options stored as JSONB array */
+  @Column({ type: 'jsonb', default: '[]' })
+  servingSizes: ServingSize[];
 
-  // Basic nutrition information (main components)
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', default: 100 })
+  servingSize: number;
+
+  @Column({ type: 'varchar', default: 'g' })
+  servingUnit: string;
+
+  // ── Macronutrients ──────────────────────────────────────────────────────────
+
+  @Column({ type: 'float', default: 0 })
   calories: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', default: 0 })
   protein: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', default: 0 })
   carbs: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', default: 0 })
   fat: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', nullable: true })
   fiber: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', nullable: true })
   sugar: number;
 
-  @Column({ type: 'decimal', precision: 8, scale: 2, default: 0, transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) || 0 } })
+  @Column({ type: 'float', nullable: true })
   sodium: number;
 
-  // Micronutrients (vitamins and minerals) - stored as JSON
-  @Column({ type: 'jsonb', default: {} })
+  // ── Micronutrients (stored as JSONB) ────────────────────────────────────────
+
+  @Column({ type: 'jsonb', nullable: true })
   micronutrients: {
-    // Vitamins
     vitaminA?: number;
     vitaminC?: number;
     vitaminD?: number;
@@ -105,7 +82,6 @@ export class Food {
     vitaminB6?: number;
     vitaminB12?: number;
     folate?: number;
-    // Minerals
     calcium?: number;
     iron?: number;
     magnesium?: number;
@@ -115,25 +91,24 @@ export class Food {
     copper?: number;
     manganese?: number;
     selenium?: number;
-    // Other micronutrients can be added here
-    [key: string]: number | undefined;
   };
 
-  // Allergens and cooking methods
-  @Column({ type: 'text', array: true, default: [] })
+  // ── Meta ────────────────────────────────────────────────────────────────────
+
+  @Column({ type: 'text', array: true, default: '{}' })
   allergens: string[];
 
-  @Column({ type: 'text', array: true, default: [] })
+  @Column({ type: 'text', array: true, default: '{}' })
   cookingMethods: string[];
 
-  @Column({ type: 'text', nullable: true })
-  description?: string;
-
-  @Column({ type: 'varchar', length: 500, nullable: true })
-  imageUrl?: string;
-
-  @Column({ type: 'text', array: true, default: [] })
+  @Column({ type: 'text', array: true, default: '{}' })
   keywords: string[];
+
+  @Column({ type: 'text', nullable: true })
+  description: string;
+
+  @Column({ type: 'varchar', nullable: true })
+  imageUrl: string;
 
   @Column({ type: 'boolean', default: false })
   isVerified: boolean;
@@ -146,8 +121,4 @@ export class Food {
 
   @UpdateDateColumn()
   updatedAt: Date;
-
-  // Relations
-  @OneToMany(() => UserFoodPreference, (preference) => preference.food)
-  userPreferences: UserFoodPreference[];
-} 
+}

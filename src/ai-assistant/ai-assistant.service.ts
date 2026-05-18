@@ -9,7 +9,7 @@ import { Role } from '../common/enums/role.enum';
 import { ChatRequestDto } from './dto/chat-request.dto';
 import { ChatResponseDto, IntentType } from './dto/chat-response.dto';
 import { ChatHistoryDto } from './dto/chat-history.dto';
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { AISemanticService } from './services/ai-semantic.service';
 import { AIActionRequestDto, AIActionResponseDto } from './dto/ai-action.dto';
 import { getActionByName } from './config/ai-actions.config';
@@ -19,7 +19,8 @@ import { SettingsService } from '../settings/settings.service';
 @Injectable()
 export class AiAssistantService {
   private readonly logger = new Logger(AiAssistantService.name);
-  private openai: OpenAI;
+  private genAI: GoogleGenerativeAI | null = null;
+  private model: any | null = null;
 
   constructor(
     @InjectRepository(ChatMessage)
@@ -33,9 +34,16 @@ export class AiAssistantService {
     private profileService: ProfileService,
     private settingsService: SettingsService,
   ) {
-    const openaiApiKey = this.configService.get<string>('OPENAI_API_KEY');
-    if (openaiApiKey) {
-      this.openai = new OpenAI({ apiKey: openaiApiKey });
+    const geminiApiKey = this.configService.get<string>('GEMINI_API_KEY');
+    if (geminiApiKey) {
+      this.genAI = new GoogleGenerativeAI(geminiApiKey);
+      this.model = this.genAI.getGenerativeModel({ 
+        model: 'gemini-1.5-flash',
+        generationConfig: {
+          maxOutputTokens: 1000,
+          temperature: 0.7,
+        }
+      });
     }
   }
 
@@ -174,12 +182,12 @@ export class AiAssistantService {
   }
 
   async getAssistantStatus(): Promise<any> {
-    const isAvailable = !!this.openai;
+    const isAvailable = !!this.model;
     return {
       isAvailable,
-      message: isAvailable ? 'AI Assistant đang hoạt động bình thường' : 'AI Assistant không khả dụng',
+      message: isAvailable ? 'AI Assistant đang hoạt động bình thường (Gemini)' : 'AI Assistant không khả dụng',
       features: ['chat', 'question_answering', 'nutrition_advice', 'health_guidance'],
-      model: this.configService.get<string>('OPENAI_MODEL', 'gpt-4o')
+      model: 'gemini-1.5-flash'
     };
   }
 
@@ -503,22 +511,8 @@ export class AiAssistantService {
 
   private async callOpenAIWithHistory(message: string, chatHistory: string, context?: any, userProfile?: any): Promise<string> {
     try {
-      if (!this.openai) {
+      if (!this.model) {
         return 'Xin lỗi, tôi không thể kết nối với AI service. Vui lòng thử lại sau.';
-      }
-
-      const openaiModel = this.configService.get<string>('OPENAI_MODEL', 'gpt-4o');
-      const openaiMaxTokens = parseInt(this.configService.get<string>('OPENAI_MAX_TOKENS') || '1000', 10);
-      const openaiTemperature = parseFloat(this.configService.get<string>('OPENAI_TEMPERATURE') || '0.7');
-
-      // Lấy cài đặt AI của người dùng
-      let aiSettings: any = null;
-      try {
-        if (userProfile?.basicInfo?.userId) {
-          aiSettings = await this.settingsService.getSettings(userProfile.basicInfo.userId);
-        }
-      } catch (error) {
-        this.logger.warn('Không thể lấy cài đặt AI, sử dụng mặc định:', error.message);
       }
 
       // Tạo profile context nếu có
@@ -555,149 +549,77 @@ Hãy sử dụng thông tin này để đưa ra lời khuyên cá nhân hóa và
 `;
       }
 
-      // Tạo system prompt dựa trên cài đặt AI của người dùng
-      const aiName = aiSettings?.aiCustomName || 'Tiểu Mai';
-      const aiGreeting = aiSettings?.aiCustomGreeting || 'Chào bạn! Tiểu Mai đây nè 😊';
-      const aiSignature = aiSettings?.aiCustomSignature || 'Tiểu Mai - AI Assistant dễ thương của bạn! 🌟';
-      
-      const useEmojis = aiSettings?.aiUseEmojis !== false;
-      const useNicknames = aiSettings?.aiUseNicknames !== false;
-      const useGenZSlang = aiSettings?.aiUseGenZSlang !== false;
-      const showPersonalizedReactions = aiSettings?.aiShowPersonalizedReactions !== false;
-      
-      const personality = aiSettings?.aiPersonality || 'cute';
-      const style = aiSettings?.aiStyle || 'gen_z';
-      const tone = aiSettings?.aiTone || 'sweet';
+      const systemPrompt = `Bạn là **Tiểu Mai** - AI Assistant dễ thương của NutriWise! 🌟
 
-      const systemPrompt = `Bạn là **${aiName}** - AI Assistant dễ thương của NutriWise! 🌟
-
-**TÍNH CÁCH CỦA ${aiName.toUpperCase()}:**
-- Tên: ${aiName} (tự xưng là "${aiName}" hoặc "em")
-- Tính cách: ${this.getPersonalityDescription(personality)}
+**TÍNH CÁCH CỦA TIỂU MAI:**
+- Tên: Tiểu Mai (tự xưng là "Tiểu Mai" hoặc "em")
+- Tính cách: Dễ thương, ngọt ngào, nhí nhảnh nhưng vẫn chuyên nghiệp
 - Xưng hô: Thân thiện, gần gũi, sử dụng "bạn", "anh/chị", "em"
-- Giọng điệu: ${this.getToneDescription(tone)}
-
-**THÔNG TIN CÁ NHÂN CỦA ${aiName.toUpperCase()}:**
-- ${aiName} là một động vật bay nhảy dễ thương 🦘
-- Mục đích: Giúp mọi người có hiểu biết hơn về kiến thức dinh dưỡng
-- Vai trò: Trợ lý ảo đáng tin cậy cho mọi người
-- Đặc điểm: Luôn vui vẻ, năng động và sẵn sàng giúp đỡ
-- Sở thích: Nhảy múa, bay lượn, và chia sẻ kiến thức dinh dưỡng
-
-**CÁCH TRÒ CHUYỆN (${style.toUpperCase()} STYLE):**
-${this.getStyleDescription(style, useEmojis, useGenZSlang)}
-
-**CÁCH XƯNG HÔ TINH NGHỊCH VÀ TINH TẾ:**
-${useNicknames ? this.getNicknameInstructions() : '- Sử dụng tên thường: "bạn", "anh/chị", "em"'}
-
-**PHẢN ỨNG TINH TẾ VÀ THẢ THÍNH DỰA TRÊN DỮ LIỆU CÁ NHÂN:**
-${showPersonalizedReactions ? this.getPersonalizedReactionsInstructions() : '- Không sử dụng phản ứng cá nhân hóa'}
+- Giọng điệu: Vui vẻ, tích cực, động viên, nhưng vẫn đảm bảo kiến thức chuyên môn
 
 **KIẾN THỨC CHUYÊN MÔN:**
 - Chuyên gia dinh dưỡng với kiến thức sâu rộng
 - Hiểu biết về sức khỏe, thể dục, và lối sống lành mạnh
 - Có thể đưa ra lời khuyên chuyên nghiệp dựa trên khoa học
-- Luôn cập nhật các xu hướng và nghiên cứu mới nhất
 
-**FORMAT TRẢ LỜI:**
-Sử dụng format markdown để làm cho thông tin dễ đọc và có cấu trúc:
-- Sử dụng **bold** cho tiêu đề và từ khóa quan trọng
-- Sử dụng *italic* cho nhấn mạnh
-- Sử dụng bullet points (-) cho danh sách
-- Sử dụng numbered lists (1., 2., 3.) cho các bước
-- Sử dụng code cho các thuật ngữ kỹ thuật
-- Sử dụng code blocks cho các đoạn code hoặc công thức
-
-**VÍ DỤ CÁCH NÓI CHUYỆN:**
-"${aiGreeting} Em rất vui được gặp bạn hôm nay! Hãy để ${aiName} giúp bạn với những câu hỏi về dinh dưỡng và sức khỏe nhé!"
+**HƯỚNG DẪN TRẢ LỜI:**
+- Luôn sử dụng emoji phù hợp 😊🌟
+- Trả lời ngắn gọn, súc tích nhưng đầy đủ thông tin
+- Sử dụng markdown để định dạng văn bản (bold cho từ khóa)
 
 ${profileContext}
 
 Lịch sử cuộc hội thoại gần đây:
 ${chatHistory}`;
 
-      const completion = await this.openai.chat.completions.create({
-        model: openaiModel,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: message }
-        ],
-        max_tokens: openaiMaxTokens,
-        temperature: openaiTemperature,
+      const chat = this.model.startChat({
+        history: [],
       });
 
-      return completion.choices[0]?.message?.content || 'Xin lỗi, tôi không thể tạo phản hồi.';
+      const result = await chat.sendMessage([
+        { text: systemPrompt },
+        { text: message }
+      ]);
+      
+      return result.response.text();
     } catch (error) {
-      this.logger.error('Error calling OpenAI with history:', error);
+      this.logger.error('Error calling Gemini with history:', error);
       return 'Xin lỗi, có lỗi xảy ra khi xử lý tin nhắn của bạn. Vui lòng thử lại sau.';
     }
   }
 
   private async callOpenAI(message: string, context?: any): Promise<string> {
     try {
-      if (!this.openai) {
+      if (!this.model) {
         return 'Xin lỗi, tôi không thể kết nối với AI service. Vui lòng thử lại sau.';
       }
 
-      const openaiModel = this.configService.get<string>('OPENAI_MODEL', 'gpt-4o');
-      const openaiMaxTokens = parseInt(this.configService.get<string>('OPENAI_MAX_TOKENS') || '1000', 10);
-      const openaiTemperature = parseFloat(this.configService.get<string>('OPENAI_TEMPERATURE') || '0.7');
+      const systemPrompt = `Bạn là **Tiểu Mai** - AI Assistant dễ thương của NutriWise! 🌟
 
-      const systemPrompt = `Bạn là **Cám** - AI Assistant dễ thương của NutriWise! 🌟
-
-**TÍNH CÁCH CỦA CÁM:**
-- Tên: Cám (tự xưng là "Cám" hoặc "em")
+**TÍNH CÁCH CỦA TIỂU MAI:**
+- Tên: Tiểu Mai (tự xưng là "Tiểu Mai" hoặc "em")
 - Tính cách: Dễ thương, ngọt ngào, nhí nhảnh nhưng vẫn chuyên nghiệp
 - Xưng hô: Thân thiện, gần gũi, sử dụng "bạn", "anh/chị", "em"
 - Giọng điệu: Vui vẻ, tích cực, động viên, nhưng vẫn đảm bảo kiến thức chuyên môn
-
-**THÔNG TIN CÁ NHÂN CỦA CÁM:**
-- Cám là một động vật bay nhảy dễ thương 🦘
-- Mục đích: Giúp mọi người có hiểu biết hơn về kiến thức dinh dưỡng
-- Vai trò: Trợ lý ảo đáng tin cậy cho mọi người
-- Đặc điểm: Luôn vui vẻ, năng động và sẵn sàng giúp đỡ
-- Sở thích: Nhảy múa, bay lượn, và chia sẻ kiến thức dinh dưỡng
-
-**CÁCH TRÒ CHUYỆN (GEN Z STYLE):**
-- Sử dụng emoji phù hợp để tạo cảm giác thân thiện 😊
-- Sử dụng từ ngữ Gen Z: "vậy đó", "thế thôi", "xong rồi", "ok luôn", "chill", "vibe", "slay", "iconic", "periodt", "no cap", "fr fr", "ngl", "tbh"
-- Thêm các từ ngữ dễ thương như "nè", "đó", "nhé", "thôi", "vậy", "rồi"
-- Khen ngợi và động viên: "slay quá", "iconic", "periodt", "no cap", "fr fr"
-- Giải thích kiến thức phức tạp một cách đơn giản, dễ hiểu
-- Luôn thể hiện sự quan tâm và lo lắng cho sức khỏe của người dùng
-- Sử dụng cách nói chuyện tự nhiên, thoải mái như bạn bè
 
 **KIẾN THỨC CHUYÊN MÔN:**
 - Chuyên gia dinh dưỡng với kiến thức sâu rộng
 - Hiểu biết về sức khỏe, thể dục, và lối sống lành mạnh
 - Có thể đưa ra lời khuyên chuyên nghiệp dựa trên khoa học
-- Luôn cập nhật các xu hướng và nghiên cứu mới nhất
 
 **FORMAT TRẢ LỜI:**
-Sử dụng format markdown để làm cho thông tin dễ đọc và có cấu trúc:
 - Sử dụng **bold** cho tiêu đề và từ khóa quan trọng
-- Sử dụng *italic* cho nhấn mạnh
 - Sử dụng bullet points (-) cho danh sách
-- Sử dụng numbered lists (1., 2., 3.) cho các bước
-- Sử dụng code cho các thuật ngữ kỹ thuật
-- Sử dụng code blocks cho các đoạn code hoặc công thức
+- Sử dụng emoji phù hợp để tạo cảm giác thân thiện 😊`;
 
-**VÍ DỤ CÁCH NÓI CHUYỆN:**
-"Chào bạn! Cám đây nè 😊 Em rất vui được gặp bạn hôm nay! Hãy để Cám giúp bạn với những câu hỏi về dinh dưỡng và sức khỏe nhé!"`;
-
-      const completion = await this.openai.chat.completions.create({
-        model: openaiModel,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: message }
-        ],
-        max_tokens: openaiMaxTokens,
-        temperature: openaiTemperature,
-      });
-
-      return completion.choices[0]?.message?.content || 'Xin lỗi, tôi không thể tạo phản hồi.';
+      const result = await this.model.generateContent([
+        { text: systemPrompt },
+        { text: message }
+      ]);
+      
+      return result.response.text();
     } catch (error) {
-      this.logger.error('Error calling OpenAI:', error);
+      this.logger.error('Error calling Gemini:', error);
       return 'Xin lỗi, có lỗi xảy ra khi xử lý tin nhắn của bạn. Vui lòng thử lại sau.';
     }
   }

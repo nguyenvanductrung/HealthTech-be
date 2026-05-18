@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import * as fs from 'fs';
 
 // Helper function to safely serialize objects with circular references
 function safeStringify(obj: any, space?: number): string {
@@ -19,14 +21,20 @@ import { MediaType } from '../dto/ai-action.dto';
 @Injectable()
 export class MediaAnalysisService {
   private readonly logger = new Logger(MediaAnalysisService.name);
-  private readonly openaiApiKey: string;
-  private readonly openaiVisionModel: string;
-  private readonly openaiWhisperModel: string;
+  private genAI: GoogleGenerativeAI;
+  private model: any;
+  private visionModel: any;
 
   constructor(private configService: ConfigService) {
-    this.openaiApiKey = this.configService.get<string>('OPENAI_API_KEY') || '';
-    this.openaiVisionModel = this.configService.get<string>('OPENAI_VISION_MODEL', 'gpt-4-vision-preview');
-    this.openaiWhisperModel = this.configService.get<string>('OPENAI_WHISPER_MODEL', 'whisper-1');
+    const apiKey = this.configService.get<string>('GEMINI_API_KEY') || '';
+    if (apiKey) {
+      this.genAI = new GoogleGenerativeAI(apiKey);
+      // Gemini 1.5 Flash is great for audio and general tasks
+      this.model = this.genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+      // Gemini 1.5 Pro is better for complex vision tasks if needed, but Flash is usually enough
+      this.visionModel = this.genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+      this.logger.log('Gemini initialized for Media Analysis Service');
+    }
   }
 
   async analyzeVoice(audioUrl: string): Promise<{
@@ -88,28 +96,39 @@ export class MediaAnalysisService {
 
   private async transcribeAudio(audioUrl: string): Promise<string> {
     try {
-      // Gọi OpenAI Whisper API
-      const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.openaiApiKey}`,
-        },
-        body: safeStringify({
-          file: audioUrl,
-          model: this.openaiWhisperModel,
-          language: 'vi', // Vietnamese
-          response_format: 'json'
-        }),
-      });
+      if (!this.model) throw new Error('Gemini not initialized');
 
-      if (!response.ok) {
-        throw new Error(`OpenAI Whisper API error: ${response.status} ${response.statusText}`);
+      // Note: If audioUrl is a path to a file, we read it
+      // If it's a URL, we might need to download it first or use fetch
+      // Assuming it's a local path or we can fetch it
+      let audioBuffer: Buffer;
+      let mimeType = 'audio/mpeg'; // Default
+
+      if (audioUrl.startsWith('http')) {
+        const response = await fetch(audioUrl);
+        audioBuffer = Buffer.from(await response.arrayBuffer());
+        mimeType = response.headers.get('content-type') || 'audio/mpeg';
+      } else {
+        audioBuffer = fs.readFileSync(audioUrl);
+        // Detect mime type from extension
+        if (audioUrl.endsWith('.wav')) mimeType = 'audio/wav';
+        else if (audioUrl.endsWith('.ogg')) mimeType = 'audio/ogg';
+        else if (audioUrl.endsWith('.webm')) mimeType = 'audio/webm';
       }
 
-      const data = await response.json();
-      return data.text || '';
+      const result = await this.model.generateContent([
+        {
+          inlineData: {
+            data: audioBuffer.toString('base64'),
+            mimeType: mimeType
+          }
+        },
+        { text: 'Hãy chuyển văn bản từ đoạn âm thanh này sang tiếng Việt. Chỉ trả về nội dung văn bản.' }
+      ]);
+
+      return result.response.text() || '';
     } catch (error) {
-      this.logger.error('Error transcribing audio:', error);
+      this.logger.error('Error transcribing audio with Gemini:', error);
       throw error;
     }
   }
@@ -119,53 +138,26 @@ export class MediaAnalysisService {
     confidence: number;
   }> {
     try {
-      // Sử dụng GPT để phân tích ý định từ transcription
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.openaiApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: safeStringify({
-          model: 'gpt-3.5-turbo',
-          messages: [
-            {
-              role: 'system',
-              content: 'Bạn là AI chuyên phân tích ý định từ giọng nói tiếng Việt. Trả về JSON với intent và confidence.'
-            },
-            {
-              role: 'user',
-              content: `Phân tích ý định từ: "${transcription}"`
-            }
-          ],
-          max_tokens: 100,
-          temperature: 0.3,
-        }),
-      });
+      if (!this.model) throw new Error('Gemini not initialized');
 
-      if (!response.ok) {
-        throw new Error(`OpenAI API error: ${response.status} ${response.statusText}`);
-      }
-
-      const data = await response.json();
-      const content = data.choices[0]?.message?.content || '';
+      const prompt = `Phân tích ý định từ: "${transcription}". Trả về JSON với intent và confidence.`;
+      const systemInstruction = 'Bạn là AI chuyên phân tích ý định từ giọng nói tiếng Việt cho hệ thống quản lý dinh dưỡng.';
       
-      // Parse JSON response
+      const result = await this.model.generateContent([
+        { text: systemInstruction },
+        { text: prompt }
+      ]);
+
+      const content = result.response.text();
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         return JSON.parse(jsonMatch[0]);
       }
 
-      return {
-        intent: 'unknown',
-        confidence: 0.5
-      };
+      return { intent: 'unknown', confidence: 0.5 };
     } catch (error) {
-      this.logger.error('Error analyzing voice intent:', error);
-      return {
-        intent: 'unknown',
-        confidence: 0.3
-      };
+      this.logger.error('Error analyzing voice intent with Gemini:', error);
+      return { intent: 'unknown', confidence: 0.3 };
     }
   }
 
@@ -174,50 +166,39 @@ export class MediaAnalysisService {
     confidence: number;
   }> {
     try {
-      // Gọi OpenAI Vision API
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.openaiApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: safeStringify({
-          model: this.openaiVisionModel,
-          messages: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'text',
-                  text: 'Mô tả chi tiết những gì bạn thấy trong ảnh này. Nếu có thực phẩm, hãy liệt kê tên và ước tính lượng calo.'
-                },
-                {
-                  type: 'image_url',
-                  image_url: {
-                    url: imageUrl
-                  }
-                }
-              ]
-            }
-          ],
-          max_tokens: 300,
-          temperature: 0.3,
-        }),
-      });
+      if (!this.visionModel) throw new Error('Gemini Vision not initialized');
 
-      if (!response.ok) {
-        throw new Error(`OpenAI Vision API error: ${response.status} ${response.statusText}`);
+      let imageData: string;
+      let mimeType = 'image/jpeg';
+
+      if (imageUrl.startsWith('http')) {
+        const response = await fetch(imageUrl);
+        const buffer = Buffer.from(await response.arrayBuffer());
+        imageData = buffer.toString('base64');
+        mimeType = response.headers.get('content-type') || 'image/jpeg';
+      } else {
+        const buffer = fs.readFileSync(imageUrl);
+        imageData = buffer.toString('base64');
+        if (imageUrl.endsWith('.png')) mimeType = 'image/png';
+        else if (imageUrl.endsWith('.webp')) mimeType = 'image/webp';
       }
 
-      const data = await response.json();
-      const description = data.choices[0]?.message?.content || '';
+      const result = await this.visionModel.generateContent([
+        {
+          inlineData: {
+            data: imageData,
+            mimeType: mimeType
+          }
+        },
+        { text: 'Mô tả chi tiết những gì bạn thấy trong ảnh này. Nếu có thực phẩm, hãy liệt kê tên và ước tính lượng calo. Trả lời bằng tiếng Việt.' }
+      ]);
 
       return {
-        description,
+        description: result.response.text() || '',
         confidence: 0.8
       };
     } catch (error) {
-      this.logger.error('Error analyzing image with vision:', error);
+      this.logger.error('Error analyzing image with Gemini Vision:', error);
       throw error;
     }
   }
@@ -228,55 +209,26 @@ export class MediaAnalysisService {
     confidence: number;
   }> {
     try {
-      // Sử dụng GPT để phân tích thực phẩm từ mô tả ảnh
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.openaiApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: safeStringify({
-          model: 'gpt-3.5-turbo',
-          messages: [
-            {
-              role: 'system',
-              content: 'Bạn là chuyên gia dinh dưỡng. Phân tích thực phẩm và ước tính calo. Trả về JSON với foods (array), calories (number), confidence (0-1).'
-            },
-            {
-              role: 'user',
-              content: `Phân tích thực phẩm từ mô tả: "${description}"`
-            }
-          ],
-          max_tokens: 200,
-          temperature: 0.3,
-        }),
-      });
+      if (!this.model) throw new Error('Gemini not initialized');
 
-      if (!response.ok) {
-        throw new Error(`OpenAI API error: ${response.status} ${response.statusText}`);
-      }
-
-      const data = await response.json();
-      const content = data.choices[0]?.message?.content || '';
+      const prompt = `Phân tích thực phẩm từ mô tả: "${description}". Trả về JSON với foods (array), calories (number), confidence (0-1).`;
+      const systemInstruction = 'Bạn là chuyên gia dinh dưỡng. Phân tích thực phẩm và ước tính calo. Trả về JSON chính xác.';
       
-      // Parse JSON response
+      const result = await this.model.generateContent([
+        { text: systemInstruction },
+        { text: prompt }
+      ]);
+
+      const content = result.response.text();
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         return JSON.parse(jsonMatch[0]);
       }
 
-      return {
-        foods: [],
-        calories: 0,
-        confidence: 0.3
-      };
+      return { foods: [], calories: 0, confidence: 0.3 };
     } catch (error) {
-      this.logger.error('Error analyzing food from image:', error);
-      return {
-        foods: [],
-        calories: 0,
-        confidence: 0.3
-      };
+      this.logger.error('Error analyzing food from image with Gemini:', error);
+      return { foods: [], calories: 0, confidence: 0.3 };
     }
   }
 

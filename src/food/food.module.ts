@@ -1,22 +1,38 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule } from '@nestjs/config';
+import { MulterModule } from '@nestjs/platform-express';
+import { HttpModule } from '@nestjs/axios';
+
 import { FoodController } from './food.controller';
 import { FoodService } from './food.service';
-import { FoodAiService } from './services/food-ai.service';
+import { GeminiService } from './gemini/gemini.service';
+
 import { Food } from './entities/food.entity';
 import { UserFoodPreference } from './entities/user-food-preference.entity';
-// import { PantryItem } from './entities/pantry-item.entity';
-import { AiAssistantModule } from '../ai-assistant/ai-assistant.module';
+import { PantryFood } from './entities/pantry-food.entity';
+import { FoodImageAnalysis } from './entities/food-image-analysis.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Food, UserFoodPreference]),
     ConfigModule,
-    AiAssistantModule,
+    TypeOrmModule.forFeature([
+      Food,
+      UserFoodPreference,
+      PantryFood,
+      FoodImageAnalysis,
+    ]),
+    HttpModule,
+    MulterModule.register({
+      limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+      fileFilter: (_req, file, cb) => {
+        const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+        cb(null, allowed.includes(file.mimetype));
+      },
+    }),
   ],
   controllers: [FoodController],
-  providers: [FoodService, FoodAiService],
-  exports: [FoodService],
+  providers: [FoodService, GeminiService],
+  exports: [FoodService, GeminiService],
 })
-export class FoodModule {} 
+export class FoodModule {}

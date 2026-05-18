@@ -1,4 +1,5 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -23,7 +24,8 @@ import { ProfileService } from '../profile/profile.service';
 @Injectable()
 export class AiAnalysisService {
   private readonly logger = new Logger(AiAnalysisService.name);
-  private openai: any = null;
+  private genAI: GoogleGenerativeAI | null = null;
+  private model: any | null = null;
 
   private aiConfig: {
     model: string;
@@ -41,34 +43,38 @@ export class AiAnalysisService {
   ) {
     // Load AI configuration from environment variables
     this.aiConfig = {
-      model: this.configService.get<string>('OPENAI_MODEL') || 'gpt-4o',
-      maxTokens: parseInt(this.configService.get<string>('OPENAI_MAX_TOKENS') || '2000', 10),
-      temperature: parseFloat(this.configService.get<string>('OPENAI_TEMPERATURE') || '0.7'),
+      model: 'gemini-1.5-flash',
+      maxTokens: 2000,
+      temperature: 0.7,
     };
 
-    // Initialize OpenAI if API key is provided
-    const openaiApiKey = this.configService.get<string>('OPENAI_API_KEY');
-    if (openaiApiKey) {
+    // Initialize Gemini if API key is provided
+    const geminiApiKey = this.configService.get<string>('GEMINI_API_KEY');
+    if (geminiApiKey) {
       try {
-        const { OpenAI } = require('openai');
-        this.openai = new OpenAI({
-          apiKey: openaiApiKey,
+        this.genAI = new GoogleGenerativeAI(geminiApiKey);
+        this.model = this.genAI.getGenerativeModel({ 
+          model: this.aiConfig.model,
+          generationConfig: {
+            maxOutputTokens: this.aiConfig.maxTokens,
+            temperature: this.aiConfig.temperature,
+          }
         });
-        this.logger.log(`OpenAI initialized successfully with model: ${this.aiConfig.model}`);
+        this.logger.log(`Gemini initialized successfully with model: ${this.aiConfig.model}`);
       } catch (error) {
-        this.logger.warn('OpenAI package not installed or invalid API key');
-        this.openai = null;
+        this.logger.error('Error initializing Gemini AI', error);
+        this.model = null;
       }
     } else {
-      this.logger.warn('OpenAI API key not provided');
-      this.openai = null;
+      this.logger.warn('Gemini API key not provided');
+      this.model = null;
     }
   }
 
   // === PROFILE ANALYSIS ===
   async analyzeProfile(userId: number, forceRefresh?: boolean): Promise<any> {
-    if (!this.openai) {
-      throw new Error('OpenAI không được khởi tạo. Vui lòng kiểm tra API key.');
+    if (!this.model) {
+      throw new Error('AI Service không được khởi tạo. Vui lòng kiểm tra API key.');
     }
 
     try {
@@ -84,7 +90,13 @@ export class AiAnalysisService {
 
       const profile = await this.profileService.findByUserId(userId);
       if (!profile) {
-        throw new Error('Không tìm thấy profile người dùng');
+        return {
+          analysis: "Bạn chưa hoàn thiện hồ sơ sức khỏe. Vui lòng cập nhật thông tin về cân nặng, chiều cao, tuổi... để Tiểu Mai có thể phân tích chính xác nhất cho bạn nhé! 😊",
+          dataSummary: null,
+          generatedAt: new Date().toISOString(),
+          aiModel: this.aiConfig.model,
+          isProfileMissing: true
+        };
       }
 
       // Prepare data for OpenAI
@@ -107,8 +119,8 @@ export class AiAnalysisService {
       // Clean data before sending to AI
       const cleanedData = this.cleanDataForAI('profile_analysis', analysisData);
 
-      // Send to OpenAI for analysis
-      const analysis = await this.sendToOpenAI('profile_analysis', cleanedData);
+      // Send to Gemini for analysis
+      const analysis = await this.sendToGemini('profile_analysis', cleanedData);
 
       const result = {
         analysis,
@@ -131,8 +143,8 @@ export class AiAnalysisService {
 
   // === IDEAL STANDARDS CALCULATION ===
   async calculateIdealStandards(userId: number, forceRefresh?: boolean): Promise<any> {
-    if (!this.openai) {
-      throw new Error('OpenAI không được khởi tạo. Vui lòng kiểm tra API key.');
+    if (!this.model) {
+      throw new Error('AI Service không được khởi tạo. Vui lòng kiểm tra API key.');
     }
 
     try {
@@ -177,8 +189,8 @@ export class AiAnalysisService {
       // Clean data before sending to AI
       const cleanedData = this.cleanDataForAI('ideal_standards', standardsData);
 
-      // Send to OpenAI for calculation
-      const aiResponse = await this.sendToOpenAI('ideal_standards', cleanedData);
+      // Send to Gemini for calculation
+      const aiResponse = await this.sendToGemini('ideal_standards', cleanedData);
 
       // Parse AI response to get ideal standards profile
       let idealStandardsProfile;
@@ -309,8 +321,8 @@ export class AiAnalysisService {
     period: 'week' | 'month' = 'month',
     analysisType: 'comprehensive' | 'focused' = 'comprehensive'
   ): Promise<any> {
-    if (!this.openai) {
-      throw new Error('OpenAI không được khởi tạo. Vui lòng kiểm tra API key.');
+    if (!this.model) {
+      throw new Error('AI Service không được khởi tạo. Vui lòng kiểm tra API key.');
     }
 
     try {
@@ -358,8 +370,8 @@ export class AiAnalysisService {
       // Clean data before sending to AI
       const cleanedData = this.cleanDataForAI('hydration_expert_analysis', analysisData);
 
-      // Send to OpenAI for expert analysis
-      const expertAnalysis = await this.sendToOpenAI('hydration_expert_analysis', cleanedData);
+      // Send to Gemini for expert analysis
+      const expertAnalysis = await this.sendToGemini('hydration_expert_analysis', cleanedData);
 
       const result = {
         period,
@@ -383,38 +395,30 @@ export class AiAnalysisService {
     }
   }
 
-  // === CORE OPENAI INTEGRATION ===
-  private async sendToOpenAI(requestType: string, data: any): Promise<any> {
+  // === CORE GEMINI INTEGRATION ===
+  private async sendToGemini(requestType: string, data: any): Promise<any> {
     const prompt = this.buildPrompt(requestType, data);
+    const systemPrompt = this.getSystemPrompt(requestType);
     
     try {
-      const completion = await this.openai.chat.completions.create({
-        model: this.aiConfig.model,
-        messages: [
-          {
-            role: 'system',
-            content: this.getSystemPrompt(requestType)
-          },
-          {
-            role: 'user',
-            content: prompt
-          }
-        ],
-        max_tokens: this.aiConfig.maxTokens * 2,
-        temperature: 0.7
-      });
+      const result = await this.model.generateContent([
+        { text: systemPrompt },
+        { text: prompt }
+      ]);
 
-      const response = completion.choices[0]?.message?.content;
+      const response = result.response.text();
       if (!response) {
         throw new Error('Không nhận được phản hồi từ AI');
       }
 
-      const tokensUsed = completion.usage?.total_tokens || 0;
-      const costUsd = this.calculateCost(tokensUsed, this.aiConfig.model);
+      // Gemini free tier doesn't expose tokens in a simple way like OpenAI, 
+      // setting defaults for cache structure
+      const tokensUsed = 0; 
+      const costUsd = 0; // Free!
 
       // Log input và output
-      this.logger.log(`OpenAI Input: ${safeStringify(data, 2)}`);
-      this.logger.log(`OpenAI Output: ${response}`);
+      this.logger.log(`Gemini Input: ${safeStringify(data, 2)}`);
+      this.logger.log(`Gemini Output: ${response}`);
 
       return {
         analysis: response,
@@ -422,7 +426,7 @@ export class AiAnalysisService {
         costUsd
       };
     } catch (error) {
-      this.logger.error(`OpenAI API error: ${error.message}`);
+      this.logger.error(`Gemini API error: ${error.message}`);
       throw error;
     }
   }
@@ -670,8 +674,8 @@ Hãy đưa ra lời khuyên chuyên môn dưới dạng văn bản tự nhiên.`
       newCacheEntry.requestType = requestType;
       newCacheEntry.inputData = params;
       newCacheEntry.responseData = response;
-      newCacheEntry.source = 'gpt';
-      newCacheEntry.isFromGpt = true;
+      newCacheEntry.source = 'gemini';
+      newCacheEntry.isFromGpt = false;
       newCacheEntry.gptModel = this.aiConfig.model;
       newCacheEntry.tokensUsed = tokensUsed;
       newCacheEntry.costUsd = costUsd;
