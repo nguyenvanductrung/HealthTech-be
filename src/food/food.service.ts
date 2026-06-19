@@ -5,14 +5,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 
-// ─── Entities ─────────────────────────────────────────────────────────────────
-import { Food } from './entities/food.entity';
-import { UserFoodPreference } from './entities/user-food-preference.entity';
-import { PantryFood } from './entities/pantry-food.entity';
+// ─── Entities (Imported with requested names/aliases) ─────────────────────────
+import { Food as FoodEntity } from './entities/food.entity';
+import { UserFoodPreference as UserFoodPreferenceEntity } from './entities/user-food-preference.entity';
+import { PantryFood as PantryFoodEntity } from './entities/pantry-food.entity';
 import {
-  FoodImageAnalysis,
+  FoodImageAnalysisEntity,
   FoodImageAnalysisStatus,
 } from './entities/food-image-analysis.entity';
 
@@ -25,37 +25,35 @@ import { UpdateFoodPreferenceDto } from './dto/update-food-preference.dto';
 import { CreatePantryFoodDto } from './dto/create-pantry-food.dto';
 import { UpdatePantryFoodDto } from './dto/update-pantry-food.dto';
 
-// ─────────────────────────────────────────────────────────────────────────────
-
 @Injectable()
 export class FoodService {
   private readonly logger = new Logger(FoodService.name);
 
   constructor(
-    @InjectRepository(Food)
-    private readonly foodRepo: Repository<Food>,
+    @InjectRepository(FoodEntity)
+    private readonly foodRepo: Repository<FoodEntity>,
 
-    @InjectRepository(UserFoodPreference)
-    private readonly preferenceRepo: Repository<UserFoodPreference>,
+    @InjectRepository(UserFoodPreferenceEntity)
+    private readonly preferenceRepo: Repository<UserFoodPreferenceEntity>,
 
-    @InjectRepository(PantryFood)
-    private readonly pantryRepo: Repository<PantryFood>,
+    @InjectRepository(PantryFoodEntity)
+    private readonly pantryRepo: Repository<PantryFoodEntity>,
 
-    @InjectRepository(FoodImageAnalysis)
-    private readonly analysisRepo: Repository<FoodImageAnalysis>,
+    @InjectRepository(FoodImageAnalysisEntity)
+    private readonly analysisRepo: Repository<FoodImageAnalysisEntity>,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
   // FOOD CRUD
   // ═══════════════════════════════════════════════════════════════════════════
 
-  async createFood(dto: CreateFoodDto): Promise<Food> {
-    const food = this.foodRepo.create(dto as Partial<Food>);
+  async createFood(dto: CreateFoodDto): Promise<FoodEntity> {
+    const food = this.foodRepo.create(dto as Partial<FoodEntity>);
     return this.foodRepo.save(food);
   }
 
   async findAllFoods(dto: FoodSearchDto): Promise<{
-    data: Food[];
+    data: FoodEntity[];
     total: number;
     page: number;
     limit: number;
@@ -72,7 +70,7 @@ export class FoodService {
     return { data, total, page, limit };
   }
 
-  async findFoodById(id: number): Promise<Food> {
+  async findFoodById(id: number): Promise<FoodEntity> {
     const food = await this.foodRepo.findOne({
       where: { id, isDeleted: false },
     });
@@ -82,7 +80,13 @@ export class FoodService {
     return food;
   }
 
-  async updateFood(id: number, dto: UpdateFoodDto): Promise<Food> {
+  async findFoodByName(name: string): Promise<FoodEntity | null> {
+    return this.foodRepo.findOne({
+      where: { name, isDeleted: false },
+    });
+  }
+
+  async updateFood(id: number, dto: UpdateFoodDto): Promise<FoodEntity> {
     const food = await this.findFoodById(id);
     Object.assign(food, dto);
     return this.foodRepo.save(food);
@@ -100,7 +104,7 @@ export class FoodService {
 
   async searchFoods(
     dto: FoodSearchDto,
-  ): Promise<{ data: Food[]; total: number }> {
+  ): Promise<{ data: FoodEntity[]; total: number }> {
     const {
       query,
       category,
@@ -114,7 +118,6 @@ export class FoodService {
       .createQueryBuilder('food')
       .where('food.isDeleted = :isDeleted', { isDeleted: false });
 
-    // Full-text search trên name, nameEn và keywords array
     if (query) {
       qb.andWhere(
         `(
@@ -126,7 +129,6 @@ export class FoodService {
       );
     }
 
-    // Filter theo category (array overlap với ANY)
     if (category) {
       qb.andWhere(':category = ANY(food.categories)', { category });
     }
@@ -139,7 +141,7 @@ export class FoodService {
     return { data, total };
   }
 
-  async getFoodsByCategory(category: string): Promise<Food[]> {
+  async getFoodsByCategory(category: string): Promise<FoodEntity[]> {
     return this.foodRepo
       .createQueryBuilder('food')
       .where('food.isDeleted = :isDeleted', { isDeleted: false })
@@ -148,23 +150,19 @@ export class FoodService {
       .getMany();
   }
 
-  /**
-   * Fuzzy-match danh sách tên thực phẩm tiếng Việt.
-   * Input : ['cà chua', 'hành tây', 'thịt bò']
-   * Output: Map { 'cà chua' => Food, 'hành tây' => Food, 'thịt bò' => null }
-   */
-  async fuzzyMatchFoods(names: string[]): Promise<Map<string, Food | null>> {
-    const result = new Map<string, Food | null>();
+  async fuzzyMatchFoods(
+    names: string[],
+  ): Promise<Map<string, FoodEntity | null>> {
+    const result = new Map<string, FoodEntity | null>();
 
     await Promise.all(
       names.map(async (name) => {
         const food = await this.foodRepo
           .createQueryBuilder('food')
           .where('food.isDeleted = :isDeleted', { isDeleted: false })
-          .andWhere(
-            '(food.name ILIKE :q OR food.nameEn ILIKE :q)',
-            { q: `%${name}%` },
-          )
+          .andWhere('(food.name ILIKE :q OR food.nameEn ILIKE :q)', {
+            q: `%${name}%`,
+          })
           .orderBy('food.name', 'ASC')
           .getOne();
 
@@ -182,8 +180,7 @@ export class FoodService {
   async createOrUpdatePreference(
     userId: number,
     dto: CreateFoodPreferenceDto,
-  ): Promise<UserFoodPreference> {
-    // Upsert: nếu đã tồn tại thì update, chưa có thì tạo mới
+  ): Promise<UserFoodPreferenceEntity> {
     const existing = await this.preferenceRepo.findOne({
       where: { userId, foodId: dto.foodId },
     });
@@ -197,7 +194,7 @@ export class FoodService {
     return this.preferenceRepo.save(preference);
   }
 
-  async getPreferences(userId: number): Promise<UserFoodPreference[]> {
+  async getPreferences(userId: number): Promise<UserFoodPreferenceEntity[]> {
     return this.preferenceRepo.find({
       where: { userId, isActive: true },
       relations: ['food'],
@@ -208,7 +205,7 @@ export class FoodService {
   async getPreferenceByFoodId(
     userId: number,
     foodId: number,
-  ): Promise<UserFoodPreference | null> {
+  ): Promise<UserFoodPreferenceEntity | null> {
     return this.preferenceRepo.findOne({
       where: { userId, foodId },
       relations: ['food'],
@@ -219,12 +216,14 @@ export class FoodService {
     userId: number,
     foodId: number,
     dto: UpdateFoodPreferenceDto,
-  ): Promise<UserFoodPreference> {
+  ): Promise<UserFoodPreferenceEntity> {
     const pref = await this.preferenceRepo.findOne({
       where: { userId, foodId },
     });
     if (!pref) {
-      throw new NotFoundException(`Không tìm thấy sở thích cho foodId: ${foodId}`);
+      throw new NotFoundException(
+        `Không tìm thấy sở thích cho foodId: ${foodId}`,
+      );
     }
     Object.assign(pref, dto);
     return this.preferenceRepo.save(pref);
@@ -235,7 +234,9 @@ export class FoodService {
       where: { userId, foodId },
     });
     if (!pref) {
-      throw new NotFoundException(`Không tìm thấy sở thích cho foodId: ${foodId}`);
+      throw new NotFoundException(
+        `Không tìm thấy sở thích cho foodId: ${foodId}`,
+      );
     }
     await this.preferenceRepo.remove(pref);
   }
@@ -243,7 +244,7 @@ export class FoodService {
   async getFoodsByPreferenceType(
     userId: number,
     type: string,
-  ): Promise<Food[]> {
+  ): Promise<FoodEntity[]> {
     const prefs = await this.preferenceRepo.find({
       where: { userId, type, isActive: true },
       relations: ['food'],
@@ -258,15 +259,16 @@ export class FoodService {
   async addToPantry(
     userId: number,
     dto: CreatePantryFoodDto,
-  ): Promise<PantryFood> {
-    // Kiểm tra thực phẩm tồn tại trước khi thêm
+  ): Promise<PantryFoodEntity> {
     await this.findFoodById(dto.foodId);
 
     const item = this.pantryRepo.create({ userId, ...dto });
     return this.pantryRepo.save(item);
   }
 
-  async getPantry(userId: number): Promise<(PantryFood & { food: Food })[]> {
+  async getPantry(
+    userId: number,
+  ): Promise<(PantryFoodEntity & { food: FoodEntity })[]> {
     const items = await this.pantryRepo
       .createQueryBuilder('pantry')
       .leftJoinAndSelect('pantry.food', 'food')
@@ -275,10 +277,13 @@ export class FoodService {
       .orderBy('pantry.createdAt', 'DESC')
       .getMany();
 
-    return items as (PantryFood & { food: Food })[];
+    return items as (PantryFoodEntity & { food: FoodEntity })[];
   }
 
-  async getPantryItemById(userId: number, id: number): Promise<PantryFood> {
+  async getPantryItemById(
+    userId: number,
+    id: number,
+  ): Promise<PantryFoodEntity> {
     const item = await this.pantryRepo.findOne({
       where: { id, userId },
       relations: ['food'],
@@ -293,7 +298,7 @@ export class FoodService {
     userId: number,
     id: number,
     dto: UpdatePantryFoodDto,
-  ): Promise<PantryFood> {
+  ): Promise<PantryFoodEntity> {
     const item = await this.getPantryItemById(userId, id);
     Object.assign(item, dto);
     return this.pantryRepo.save(item);
@@ -304,14 +309,10 @@ export class FoodService {
     await this.pantryRepo.remove(item);
   }
 
-  /**
-   * Thêm nhiều món vào tủ lạnh cùng lúc (dùng trong flow confirm AI).
-   * Dùng Promise.all để insert song song.
-   */
   async bulkAddToPantry(
     userId: number,
     items: CreatePantryFoodDto[],
-  ): Promise<PantryFood[]> {
+  ): Promise<PantryFoodEntity[]> {
     const saved = await Promise.all(
       items.map((dto) => this.addToPantry(userId, dto)),
     );
@@ -328,7 +329,7 @@ export class FoodService {
     detectedIngredients: any[];
     rawAiResponse: any;
     processingTimeMs: number;
-  }): Promise<FoodImageAnalysis> {
+  }): Promise<FoodImageAnalysisEntity> {
     const analysis = this.analysisRepo.create({
       userId: data.userId,
       imageUrl: data.imageUrl,
@@ -343,7 +344,7 @@ export class FoodService {
   async getAnalysisById(
     id: number,
     userId: number,
-  ): Promise<FoodImageAnalysis> {
+  ): Promise<FoodImageAnalysisEntity> {
     const analysis = await this.analysisRepo.findOne({ where: { id } });
 
     if (!analysis) {
@@ -358,18 +359,15 @@ export class FoodService {
   async confirmAnalysis(
     id: number,
     userId: number,
-    confirmedIngredients: Array<{
-      foodId?: number;
-      name: string;
-      quantity: number;
-      unit: string;
-    }>,
-  ): Promise<{ analysis: FoodImageAnalysis; addedToPantry: PantryFood[] }> {
-    // 1. Validate ownership
+    confirmedIngredients: any[],
+  ): Promise<{
+    analysis: FoodImageAnalysisEntity;
+    addedToPantry: PantryFoodEntity[];
+  }> {
+    // 1. getAnalysisById để validate
     const analysis = await this.getAnalysisById(id, userId);
 
     // 2. Map confirmedIngredients → CreatePantryFoodDto[]
-    //    Chỉ thêm những nguyên liệu đã match được foodId
     const pantryDtos: CreatePantryFoodDto[] = confirmedIngredients
       .filter((ing) => ing.foodId !== undefined && ing.foodId !== null)
       .map((ing) => ({
@@ -379,10 +377,10 @@ export class FoodService {
         notes: ing.name,
       }));
 
-    // 3. Bulk add to pantry
+    // 3. bulkAddToPantry
     const addedToPantry = await this.bulkAddToPantry(userId, pantryDtos);
 
-    // 4. Update analysis record
+    // 4. Update analysis status='confirmed', confirmedIngredients
     analysis.status = FoodImageAnalysisStatus.CONFIRMED;
     analysis.confirmedIngredients = confirmedIngredients;
     const savedAnalysis = await this.analysisRepo.save(analysis);
@@ -391,7 +389,7 @@ export class FoodService {
       `Analysis #${id} confirmed — added ${addedToPantry.length} items to pantry for user ${userId}`,
     );
 
-    // 5. Return both
+    // 5. Return cả hai
     return { analysis: savedAnalysis, addedToPantry };
   }
 
@@ -399,7 +397,7 @@ export class FoodService {
     userId: number,
     page: number,
     limit: number,
-  ): Promise<{ data: FoodImageAnalysis[]; total: number }> {
+  ): Promise<{ data: FoodImageAnalysisEntity[]; total: number }> {
     const [data, total] = await this.analysisRepo.findAndCount({
       where: { userId },
       order: { createdAt: 'DESC' },

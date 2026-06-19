@@ -2,14 +2,14 @@ import { IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreatePantryFoodDto {
   @IsInt()
-  foodId: number;
+  foodId!: number;
 
   @IsNumber()
   @Min(0)
-  quantity: number;
+  quantity!: number;
 
   @IsString()
-  unit: string;
+  unit!: string;
 
   @IsOptional()
   @IsString()

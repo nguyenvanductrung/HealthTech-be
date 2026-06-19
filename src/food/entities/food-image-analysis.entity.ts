@@ -27,7 +27,7 @@ export interface DetectedIngredient {
 // ─── Entity ───────────────────────────────────────────────────────────────────
 
 @Entity('food_image_analyses')
-export class FoodImageAnalysis {
+export class FoodImageAnalysisEntity {
   @PrimaryGeneratedColumn()
   id: number;
 
@@ -61,3 +61,6 @@ export class FoodImageAnalysis {
   @UpdateDateColumn()
   updatedAt: Date;
 }
+
+// Compatibility Alias
+export { FoodImageAnalysisEntity as FoodImageAnalysis };

@@ -8,10 +8,10 @@ export enum FoodPreferenceType {
 
 export class CreateFoodPreferenceDto {
   @IsInt()
-  foodId: number;
+  foodId!: number;
 
   @IsEnum(FoodPreferenceType)
-  type: FoodPreferenceType;
+  type!: FoodPreferenceType;
 
   @IsOptional()
   @IsString()

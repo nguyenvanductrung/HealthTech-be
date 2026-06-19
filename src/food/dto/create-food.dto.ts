@@ -8,20 +8,16 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
-// ─── Nested: ServingSizeDto ──────────────────────────────────────────────────
-
 export class ServingSizeDto {
   @IsNumber()
-  size: number;
+  size!: number;
 
   @IsString()
-  unit: string;
+  unit!: string;
 
   @IsString()
-  description: string;
+  description!: string;
 }
-
-// ─── Nested: MicronutrientsDto ───────────────────────────────────────────────
 
 export class MicronutrientsDto {
   @IsOptional() @IsNumber() vitaminA?: number;
@@ -46,18 +42,16 @@ export class MicronutrientsDto {
   @IsOptional() @IsNumber() selenium?: number;
 }
 
-// ─── Main DTO ────────────────────────────────────────────────────────────────
-
 export class CreateFoodDto {
   @IsString()
-  name: string;
+  name!: string;
 
   @IsString()
-  nameEn: string;
+  nameEn!: string;
 
   @IsArray()
   @IsString({ each: true })
-  categories: string[];
+  categories!: string[];
 
   @IsOptional()
   @IsString()
@@ -66,22 +60,22 @@ export class CreateFoodDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ServingSizeDto)
-  servingSizes: ServingSizeDto[];
+  servingSizes!: ServingSizeDto[];
 
   @IsNumber()
-  servingSize: number;
+  servingSize!: number;
 
   @IsNumber()
-  calories: number;
+  calories!: number;
 
   @IsNumber()
-  protein: number;
+  protein!: number;
 
   @IsNumber()
-  carbs: number;
+  carbs!: number;
 
   @IsNumber()
-  fat: number;
+  fat!: number;
 
   @IsOptional()
   @IsNumber()

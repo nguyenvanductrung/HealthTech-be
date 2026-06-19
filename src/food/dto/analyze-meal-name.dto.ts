@@ -9,7 +9,7 @@ export class AnalyzeMealNameDto {
   @IsString()
   @MinLength(2)
   @MaxLength(100)
-  mealName: string;
+  mealName!: string;
 
   @IsOptional()
   @IsString()

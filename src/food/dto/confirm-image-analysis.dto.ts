@@ -9,32 +9,28 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
-// ─── Nested: ConfirmedIngredientDto ─────────────────────────────────────────
-
 export class ConfirmedIngredientDto {
   @IsOptional()
   @IsInt()
   foodId?: number;
 
   @IsString()
-  name: string;
+  name!: string;
 
   @IsNumber()
   @Min(0)
-  quantity: number;
+  quantity!: number;
 
   @IsString()
-  unit: string;
+  unit!: string;
 }
-
-// ─── Main DTO ────────────────────────────────────────────────────────────────
 
 export class ConfirmImageAnalysisDto {
   @IsInt()
-  analysisId: number;
+  analysisId!: number;
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ConfirmedIngredientDto)
-  confirmedIngredients: ConfirmedIngredientDto[];
+  confirmedIngredients!: ConfirmedIngredientDto[];
 }

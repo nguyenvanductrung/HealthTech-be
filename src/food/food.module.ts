@@ -11,7 +11,7 @@ import { GeminiService } from './gemini/gemini.service';
 import { Food } from './entities/food.entity';
 import { UserFoodPreference } from './entities/user-food-preference.entity';
 import { PantryFood } from './entities/pantry-food.entity';
-import { FoodImageAnalysis } from './entities/food-image-analysis.entity';
+import { FoodImageAnalysisEntity } from './entities/food-image-analysis.entity';
 
 @Module({
   imports: [
@@ -20,12 +20,12 @@ import { FoodImageAnalysis } from './entities/food-image-analysis.entity';
       Food,
       UserFoodPreference,
       PantryFood,
-      FoodImageAnalysis,
+      FoodImageAnalysisEntity,
     ]),
     HttpModule,
     MulterModule.register({
       limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
-      fileFilter: (_req, file, cb) => {
+      fileFilter: (req, file, cb) => {
         const allowed = ['image/jpeg', 'image/png', 'image/webp'];
         cb(null, allowed.includes(file.mimetype));
       },
