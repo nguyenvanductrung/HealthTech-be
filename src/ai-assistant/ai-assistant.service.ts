@@ -38,7 +38,7 @@ export class AiAssistantService {
     if (geminiApiKey) {
       this.genAI = new GoogleGenerativeAI(geminiApiKey);
       this.model = this.genAI.getGenerativeModel({ 
-        model: 'gemini-1.5-flash',
+        model: 'gemini-flash-latest',
         generationConfig: {
           maxOutputTokens: 1000,
           temperature: 0.7,

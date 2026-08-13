@@ -33,8 +33,7 @@ export class AISemanticService {
     private mediaAnalysisService: MediaAnalysisService
   ) {
     const apiKey = this.configService.get<string>('GEMINI_API_KEY') || '';
-    this.geminiModel = this.configService.get<string>('GEMINI_MODEL', 'gemini-1.5-flash');
-    
+    this.geminiModel = this.configService.get<string>('GEMINI_MODEL', 'gemini-flash-latest');
     if (apiKey) {
       this.genAI = new GoogleGenerativeAI(apiKey);
       this.model = this.genAI.getGenerativeModel({ 
