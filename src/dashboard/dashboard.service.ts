@@ -28,7 +28,7 @@ export class DashboardService {
     const todayMeals = await this.mealRepository.find({
       where: {
         userId,
-        date: today,
+        date: Between(startOfDay, endOfDay),
         isDeleted: false,
       },
     });
@@ -60,16 +60,16 @@ export class DashboardService {
     });
 
     // Calculate total calories consumed today
-    const totalCaloriesConsumed = todayMeals.reduce((sum, meal) => sum + meal.totalCalories, 0);
-    const totalProteinConsumed = todayMeals.reduce((sum, meal) => sum + meal.totalProtein, 0);
-    const totalCarbsConsumed = todayMeals.reduce((sum, meal) => sum + meal.totalCarbs, 0);
-    const totalFatConsumed = todayMeals.reduce((sum, meal) => sum + meal.totalFat, 0);
+    const totalCaloriesConsumed = todayMeals.reduce((sum, meal) => sum + Number(meal.totalCalories || 0), 0);
+    const totalProteinConsumed = todayMeals.reduce((sum, meal) => sum + Number(meal.totalProtein || 0), 0);
+    const totalCarbsConsumed = todayMeals.reduce((sum, meal) => sum + Number(meal.totalCarbs || 0), 0);
+    const totalFatConsumed = todayMeals.reduce((sum, meal) => sum + Number(meal.totalFat || 0), 0);
 
     // Calculate total calories burned today
-    const totalCaloriesBurned = todayExercises.reduce((sum, session) => sum + session.caloriesBurned, 0);
+    const totalCaloriesBurned = todayExercises.reduce((sum, session) => sum + Number(session.caloriesBurned || 0), 0);
 
     // Calculate total water intake today
-    const totalWaterIntake = todayWaterIntake.reduce((sum, water) => sum + water.amount, 0);
+    const totalWaterIntake = todayWaterIntake.reduce((sum, water) => sum + Number(water.amount || 0), 0);
 
     // Calculate net calories
     const netCalories = totalCaloriesConsumed - totalCaloriesBurned;
@@ -100,18 +100,25 @@ export class DashboardService {
       return {
         caloriesProgress: 0,
         waterProgress: 0,
-        message: 'No active goal found',
+        hasActiveGoal: false,
       };
     }
 
-    const caloriesProgress = Math.min((caloriesConsumed / goal.dailyCalorieGoal) * 100, 100);
-    const waterProgress = Math.min((waterIntake / goal.dailyWaterGoal) * 100, 100);
+    const calorieTarget = Number(goal.targetCalories || 0);
+    const waterTarget = Number(goal.targetWater || 0);
+    const caloriesProgress = calorieTarget > 0
+      ? Math.min((caloriesConsumed / calorieTarget) * 100, 100)
+      : 0;
+    const waterProgress = waterTarget > 0
+      ? Math.min((waterIntake / waterTarget) * 100, 100)
+      : 0;
 
     return {
+      hasActiveGoal: true,
       caloriesProgress,
       waterProgress,
-      caloriesRemaining: Math.max(goal.dailyCalorieGoal - caloriesConsumed, 0),
-      waterRemaining: Math.max(goal.dailyWaterGoal - waterIntake, 0),
+      caloriesRemaining: Math.max(calorieTarget - caloriesConsumed, 0),
+      waterRemaining: Math.max(waterTarget - waterIntake, 0),
     };
   }
 
@@ -144,9 +151,9 @@ export class DashboardService {
     });
 
     // Calculate average daily values
-    const avgDailyCalories = weeklyMeals.reduce((sum, meal) => sum + meal.totalCalories, 0) / 7;
-    const avgDailyCaloriesBurned = weeklyExercises.reduce((sum, session) => sum + session.caloriesBurned, 0) / 7;
-    const avgDailyWaterIntake = weeklyWaterIntake.reduce((sum, water) => sum + water.amount, 0) / 7;
+    const avgDailyCalories = weeklyMeals.reduce((sum, meal) => sum + Number(meal.totalCalories || 0), 0) / 7;
+    const avgDailyCaloriesBurned = weeklyExercises.reduce((sum, session) => sum + Number(session.caloriesBurned || 0), 0) / 7;
+    const avgDailyWaterIntake = weeklyWaterIntake.reduce((sum, water) => sum + Number(water.amount || 0), 0) / 7;
 
     return {
       period: {
@@ -162,7 +169,7 @@ export class DashboardService {
       totals: {
         totalMeals: weeklyMeals.length,
         totalExerciseSessions: weeklyExercises.length,
-        totalWaterIntake: weeklyWaterIntake.reduce((sum, water) => sum + water.amount, 0),
+        totalWaterIntake: weeklyWaterIntake.reduce((sum, water) => sum + Number(water.amount || 0), 0),
       },
     };
   }

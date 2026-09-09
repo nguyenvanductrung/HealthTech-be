@@ -2,24 +2,17 @@ import { Controller, Get, Post, Delete, Body, Query, UseGuards, Request } from '
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { AiAssistantService } from './ai-assistant.service';
+import { CoreAssistantService } from './core-assistant.service';
+import { AssistantChatDto, AssistantHistoryQuery, AssistantQuestionDto } from './dto/assistant-chat.dto';
 
-interface ChatMessage {
-  message: string;
-  context?: string;
-}
 
-interface AskQuestionDto {
-  question: string;
-  context?: 'water' | 'profile' | 'general';
-}
 
 @ApiTags('AI Assistant')
 @Controller('ai-assistant')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class AiAssistantController {
-  constructor(private readonly aiAssistantService: AiAssistantService) {}
+  constructor(private readonly aiAssistantService: CoreAssistantService) {}
 
   @Post('chat')
   @ApiOperation({ 
@@ -46,9 +39,9 @@ export class AiAssistantController {
   @ApiResponse({ status: 401, description: 'Chưa đăng nhập' })
   async chat(
     @Request() req,
-    @Body() chatMessage: ChatMessage,
+    @Body() chatMessage: AssistantChatDto,
   ): Promise<any> {
-    return this.aiAssistantService.chat(req.user.userId, chatMessage.message, chatMessage.context);
+    return this.aiAssistantService.chat(req.user.userId, chatMessage);
   }
 
   @Post('ask-question')
@@ -78,7 +71,7 @@ export class AiAssistantController {
   @ApiResponse({ status: 401, description: 'Chưa đăng nhập' })
   async askQuestion(
     @Request() req,
-    @Body() askQuestionDto: AskQuestionDto,
+    @Body() askQuestionDto: AssistantQuestionDto,
   ): Promise<any> {
     return this.aiAssistantService.askQuestion(req.user.userId, askQuestionDto.question, askQuestionDto.context);
   }
@@ -127,10 +120,9 @@ export class AiAssistantController {
   @ApiResponse({ status: 401, description: 'Chưa đăng nhập' })
   async getChatHistory(
     @Request() req,
-    @Query('limit') limit: number = 50,
-    @Query('offset') offset: number = 0,
+    @Query() query: AssistantHistoryQuery,
   ): Promise<any> {
-    return this.aiAssistantService.getChatHistory(req.user.userId, limit, offset);
+    return this.aiAssistantService.getChatHistory(req.user.userId, query.limit, query.offset);
   }
 
   @Delete('clear-chat-history')

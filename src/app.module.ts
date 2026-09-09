@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AssistantRequest } from './ai-assistant/entities/assistant-request.entity';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
@@ -70,14 +71,14 @@ import { SettingsModule } from './settings/settings.module';
         Goal,
         AiCache,
         UserPlatform,
-        ChatMessage,
+        ChatMessage, AssistantRequest,
         Food,
         UserFoodPreference,
         PantryFood,
         FoodImageAnalysis,
         UserSettings,
       ],
-      synchronize: true,
+      synchronize: process.env.DATABASE_SYNCHRONIZE !== 'false',
       logging: process.env.DEBUG_DATABASE === 'true',
     }),
     JwtModule.register({

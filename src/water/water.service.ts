@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between } from 'typeorm';
+import { Repository, Between, EntityManager } from 'typeorm';
 import { WaterIntake } from './entities/water-intake.entity';
 import { ProfileService } from '../profile/profile.service';
 import { 
@@ -153,14 +153,14 @@ export class WaterService {
     return responseData;
   }
 
-  async create(createWaterIntakeDto: CreateWaterIntakeDto, userId: number): Promise<any> {
+  async create(createWaterIntakeDto: CreateWaterIntakeDto, userId: number, manager?: EntityManager): Promise<any> {
     const waterIntake = new WaterIntake();
     Object.assign(waterIntake, {
       ...createWaterIntakeDto,
       userId,
       datetime: parseISO(createWaterIntakeDto.datetime),
     });
-    const savedWaterIntake = await this.waterIntakeRepository.save(waterIntake);
+    const savedWaterIntake = await (manager?.getRepository(WaterIntake) || this.waterIntakeRepository).save(waterIntake);
     return this.transformToResponseDto(savedWaterIntake);
   }
 

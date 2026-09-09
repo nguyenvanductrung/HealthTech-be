@@ -15,6 +15,7 @@ import {
 import { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
+import { OAuthExchangeGuard } from './guards/oauth-exchange.guard';
 import { SocialLoginDto } from './dto/social-login.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { Public } from './decorators/public.decorator';
@@ -44,6 +45,7 @@ export class AuthController {
 
   @Public()
   @Post('google')
+  @UseGuards(OAuthExchangeGuard)
   @ApiOperation({ 
     summary: 'Đăng nhập bằng Google OAuth',
     description: 'Đăng nhập bằng tài khoản Google. Nếu tài khoản chưa tồn tại, hệ thống sẽ tạo tài khoản mới.'
@@ -94,6 +96,7 @@ export class AuthController {
 
   @Public()
   @Post('facebook')
+  @UseGuards(OAuthExchangeGuard)
   @ApiOperation({ 
     summary: 'Đăng nhập bằng Facebook OAuth',
     description: 'Đăng nhập bằng tài khoản Facebook. Nếu tài khoản chưa tồn tại, hệ thống sẽ tạo tài khoản mới.'
@@ -144,6 +147,7 @@ export class AuthController {
 
   @Public()
   @Post('zalo')
+  @UseGuards(OAuthExchangeGuard)
   @ApiOperation({ 
     summary: 'Đăng nhập bằng Zalo OAuth',
     description: 'Đăng nhập bằng tài khoản Zalo. Nếu tài khoản chưa tồn tại, hệ thống sẽ tạo tài khoản mới.'
@@ -258,4 +262,4 @@ export class AuthController {
 
   // ===== REFRESH TOKEN & LOGOUT ROUTES REMOVED =====
   // Các route refresh-token và logout cũ đã được xóa bỏ vì NextAuth tự quản lý session
-} 
+}

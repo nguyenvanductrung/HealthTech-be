@@ -10,6 +10,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { GoogleStrategy } from './strategies/google.strategy';
 import { FacebookStrategy } from './strategies/facebook.strategy';
 import { EmailModule } from '../email/email.module';
+import { OAuthExchangeGuard } from './guards/oauth-exchange.guard';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { EmailModule } from '../email/email.module';
   ],
   controllers: [AuthController],
   providers: [
+    OAuthExchangeGuard,
     AuthService, 
     JwtStrategy,
     {
@@ -98,4 +100,4 @@ import { EmailModule } from '../email/email.module';
   ],
   exports: [AuthService],
 })
-export class AuthModule {} 
+export class AuthModule {}

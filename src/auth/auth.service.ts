@@ -59,7 +59,7 @@ export class AuthService {
           username: email.split('@')[0] + '_' + Date.now(), // Generate unique username
           email,
           password: await bcrypt.hash(Math.random().toString(36), 10), // Random password
-          role: role || Role.User,
+          role: Role.User,
           isVerified: true,
           [provider === 'google' ? 'googleId' : provider === 'facebook' ? 'facebookId' : 'zaloId']: socialId,
           profilePicture,
@@ -131,4 +131,4 @@ export class AuthService {
 
   // ===== REFRESH TOKEN METHOD REMOVED =====
   // Method refreshToken đã được xóa bỏ vì NextAuth tự quản lý session và token
-} 
+}
