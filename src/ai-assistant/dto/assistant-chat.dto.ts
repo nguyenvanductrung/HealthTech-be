@@ -1,5 +1,18 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+
+export class AssistantJournalContextDto {
+  @IsIn(['meal', 'day'])
+  scope: 'meal' | 'day';
+
+  @ValidateIf((value) => value.scope === 'meal')
+  @Type(() => Number) @IsInt() @Min(1)
+  mealId?: number;
+
+  @ValidateIf((value) => value.scope === 'day')
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date?: string;
+}
 
 export class AssistantChatDto {
   @IsString() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
@@ -8,6 +21,8 @@ export class AssistantChatDto {
 
   @IsUUID('4') requestId: string;
   @IsOptional() @IsIn(['general', 'water', 'profile']) context?: string;
+  @IsOptional() @ValidateNested() @Type(() => AssistantJournalContextDto)
+  journal?: AssistantJournalContextDto;
   @IsOptional() @IsUUID('4') confirmationId?: string;
   @IsOptional() @IsIn(['confirm', 'cancel']) decision?: 'confirm' | 'cancel';
 }

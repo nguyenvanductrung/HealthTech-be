@@ -19,6 +19,13 @@ describe('AssistantModelService provider boundary', () => {
     expect(body.format.properties.action.enum).toContain('ADD_MEAL');
     expect(body.messages.map(m=>m.role)).toEqual(['system','user','assistant','user']);
   });
+  it('marks backend-supplied diary data as incomplete context for the model', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: { content: JSON.stringify({ action: 'CHAT', reply: 'Đây là ước tính.' }) } })));
+    await model.plan('Nhận xét giúp tôi', [], false, { journal: { source: 'day', date: '2026-09-10', coverage: 'Nhật ký có thể chưa đầy đủ.' } });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.messages[0].content).toContain('NHẬT KÝ THAM CHIẾU');
+    expect(body.messages[0].content).toContain('Nhật ký có thể chưa đầy đủ.');
+  });
   it('rejects malformed or unsupported output without a success fallback', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({message:{content:'{"action":"DELETE_USER","reply":"done"}'}})));
     await expect(model.plan('hello',[])).rejects.toBeInstanceOf(ServiceUnavailableException);

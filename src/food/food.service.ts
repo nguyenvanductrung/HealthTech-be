@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { foldedSql, searchTerms } from './vietnamese-search';
 
 // ─── Entities (Imported with requested names/aliases) ─────────────────────────
 import { Food as FoodEntity } from './entities/food.entity';
@@ -119,14 +120,10 @@ export class FoodService {
       .where('food.isDeleted = :isDeleted', { isDeleted: false });
 
     if (query) {
-      qb.andWhere(
-        `(
-          food.name    ILIKE :q
-          OR food.nameEn ILIKE :q
-          OR :rawQuery = ANY(food.keywords)
-        )`,
-        { q: `%${query}%`, rawQuery: query },
-      );
+      const text = foldedSql("concat_ws(' ', food.name, food.nameEn, array_to_string(food.keywords, ' '))");
+      searchTerms(query).forEach((term, index) => {
+        qb.andWhere(`${text} LIKE :foodTerm${index}`, { [`foodTerm${index}`]: term });
+      });
     }
 
     if (category) {

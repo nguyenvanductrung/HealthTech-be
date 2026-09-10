@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { DataSource, EntityManager, ILike } from 'typeorm';
+import { DataSource, EntityManager, ILike, Raw } from 'typeorm';
 import { createHash, randomUUID } from 'crypto';
 import { AssistantChatDto } from './dto/assistant-chat.dto';
 import { ChatMessage, MessageType } from './entities/chat-message.entity';
@@ -9,18 +9,25 @@ import { MealService } from '../meal/meal.service';
 import { WaterService } from '../water/water.service';
 import { Food } from '../food/entities/food.entity';
 import { User } from '../user/entities/user.entity';
+import { ProfileService } from '../profile/profile.service';
+import { Meal } from '../meal/entities/meal.entity';
+import { WaterIntake } from '../water/entities/water-intake.entity';
+import { ExerciseSession } from '../exercise/entities/exercise-session.entity';
+import { AssistantJournalContextDto } from './dto/assistant-chat.dto';
+import { dayJournal, mealJournal } from './assistant-journal';
 
 const PROVIDER_UNAVAILABLE_REPLY = 'Trợ lý AI đang tạm không kết nối được. Bạn có thể thử lại sau; hiện mình vẫn hỗ trợ ghi nước hoặc xem thống kê hôm nay.';
 
 @Injectable()
 export class CoreAssistantService {
   constructor(private readonly db: DataSource, private readonly model: AssistantModelService,
-    private readonly meals: MealService, private readonly water: WaterService) {}
+    private readonly meals: MealService, private readonly water: WaterService,
+    private readonly profiles: ProfileService) {}
 
   async chat(userId: number, dto: AssistantChatDto): Promise<any> {
     if (!Number.isInteger(userId) || userId < 1) throw new BadRequestException('Tài khoản không hợp lệ');
     if (!!dto.confirmationId !== !!dto.decision) throw new BadRequestException('Cần mã xác nhận và lựa chọn xác nhận/hủy');
-    const payloadHash = createHash('sha256').update(JSON.stringify([dto.message, dto.context, dto.confirmationId, dto.decision])).digest('hex');
+    const payloadHash = createHash('sha256').update(JSON.stringify([dto.message, dto.context, dto.journal, dto.confirmationId, dto.decision])).digest('hex');
     // Serialize user commands across server processes. Action, history and receipt commit together.
     return this.db.transaction(async manager => {
       await manager.query('SELECT pg_advisory_xact_lock($1, $2)', [72431, userId]);
@@ -57,7 +64,12 @@ export class CoreAssistantService {
           .filter(entry => entry.context?.providerUnavailable !== true && entry.response !== PROVIDER_UNAVAILABLE_REPLY)
           .slice(0, 4)
           .reverse();
-        const { plan, providerUnavailable } = await this.planWithFallback(dto.message, modelHistory);
+        const journal = await this.journalContext(manager, userId, dto.journal);
+        const profile = await this.profileContext(userId);
+        const { plan, providerUnavailable } = await this.planWithFallback(dto.message, modelHistory, journal ? { ...profile, journal } : profile);
+        if (journal) context.journal = journal.source === 'meal'
+          ? { source: journal.source, mealId: journal.mealId, date: journal.date, coverage: journal.coverage }
+          : { source: journal.source, date: journal.date, coverage: journal.coverage, mealCount: journal.mealCount };
         action = plan.action;
         if (action === 'ADD_WATER' || action === 'ADD_MEAL') {
           const proposed = await this.prepareAction(manager, plan);
@@ -95,13 +107,69 @@ export class CoreAssistantService {
    * is temporarily unavailable. The fallback never invents a meal or gives a
    * health answer, and mutations still go through the existing confirmation flow.
    */
-  private async planWithFallback(message: string, history: { message: string; response: string }[]) {
+  private async planWithFallback(message: string, history: { message: string; response: string }[], userContext?: Record<string, unknown>) {
     try {
-      return { plan: await this.model.plan(message, history), providerUnavailable: false };
+      return { plan: await this.model.plan(message, history, false, userContext), providerUnavailable: false };
     } catch (error) {
       if (!(error instanceof ServiceUnavailableException)) throw error;
       return { plan: this.fallbackPlan(message), providerUnavailable: true };
     }
+  }
+
+  private async profileContext(userId: number): Promise<Record<string, unknown>> {
+    const profile = await this.profiles.findByUserId(userId);
+    if (!profile) return {};
+    return Object.fromEntries(Object.entries({
+      age: profile.age,
+      gender: profile.gender,
+      heightCm: Number(profile.height) || undefined,
+      weightKg: Number(profile.weight) || undefined,
+      activityLevel: profile.activityLevel,
+      goalType: profile.goalType,
+      personalGoals: profile.personalGoals,
+      allergies: profile.allergies,
+      medicalConditions: profile.medicalConditions,
+      healthIssues: profile.healthIssues,
+      bmrEstimate: Number(profile.bmr) || undefined,
+      tdeeEstimate: Number(profile.tdee) || undefined,
+      dailyCalorieGoal: Number(profile.dailyCalorieGoal) || undefined,
+      dailyProteinGoal: Number(profile.dailyProteinGoal) || undefined,
+      dailyCarbGoal: Number(profile.dailyCarbGoal) || undefined,
+      dailyFatGoal: Number(profile.dailyFatGoal) || undefined,
+      dailyWaterGoalMl: Number(profile.dailyWaterGoal) || undefined,
+    }).filter(([, value]) => value !== undefined && value !== null));
+  }
+
+  /**
+   * The browser may provide a reference only. Nutritional values and meal items
+   * are fetched here with user ownership enforced before the model sees them.
+   */
+  private async journalContext(manager: EntityManager, userId: number, reference?: AssistantJournalContextDto) {
+    if (!reference) return undefined;
+    if (reference.scope === 'meal') {
+      const meal = await manager.findOne(Meal, {
+        where: { id: reference.mealId, userId, isDeleted: false },
+        relations: ['mealFoods'],
+      });
+      if (!meal) throw new NotFoundException('Không tìm thấy bữa ăn trong nhật ký của bạn');
+      return mealJournal(meal);
+    }
+    const date = this.date(reference.date);
+    const start = new Date(`${date}T00:00:00+07:00`);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const dayRange = () => Raw(alias => `${alias} >= :journalStart AND ${alias} < :journalEnd`, {
+      journalStart: start,
+      journalEnd: end,
+    });
+    const [meals, water, exercise] = await Promise.all([
+      manager.getRepository(Meal).find({
+        where: { userId, isDeleted: false, date: Raw(alias => `${alias} = :journalDate`, { journalDate: date }) },
+        relations: ['mealFoods'], order: { time: 'ASC' },
+      }),
+      manager.getRepository(WaterIntake).find({ where: { userId, isDeleted: false, datetime: dayRange() } }),
+      manager.getRepository(ExerciseSession).find({ where: { userId, startedAt: dayRange() } }),
+    ]);
+    return dayJournal(date, meals, water.reduce((sum, item) => sum + Number(item.amount || 0), 0), exercise);
   }
 
   private fallbackPlan(message: string): AssistantPlan {
@@ -180,7 +248,7 @@ export class CoreAssistantService {
     });
   }
   async askQuestion(userId: number, question: string, context?: string) {
-    const plan = await this.model.plan(question, [], true);
+    const plan = await this.model.plan(question, [], true, await this.profileContext(userId));
     return { answer: plan.reply, confidence: null, sources: [], relatedQuestions: [] };
   }
   async getSuggestions(context?: string) {

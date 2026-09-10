@@ -18,31 +18,8 @@ export class MealService {
 
   async create(userId: number, dto: any, manager?: EntityManager): Promise<Meal> {
     if (!manager) return this.mealRepository.manager.transaction(tx => this.create(userId, dto, tx));
-    if (!Array.isArray(dto.mealFoods) || !dto.mealFoods.length || dto.mealFoods.length > 20) throw new BadRequestException('Bữa ăn cần từ 1 đến 20 món');
     const mealRepo = manager.getRepository(Meal);
-    const foodsRepo = manager.getRepository(Food);
-    const rows: MealFood[] = [];
-    const totals = { totalCalories: 0, totalProtein: 0, totalCarbs: 0, totalFat: 0, totalFiber: 0, totalSugar: 0, totalSodium: 0 };
-    for (const item of dto.mealFoods) {
-      if (!Number.isInteger(item.foodId) || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 10000 || typeof item.unit !== 'string') throw new BadRequestException('Thực phẩm hoặc số lượng không hợp lệ');
-      const food = await foodsRepo.findOneBy({ id: item.foodId, isDeleted: false });
-      if (!food) throw new NotFoundException('Không tìm thấy thực phẩm ' + item.foodId);
-      const unit = item.unit.toLowerCase().trim();
-      const matching = food.servingSizes?.find(s => s.unit.toLowerCase() === unit);
-      const serving = matching || food.servingSizes?.[0] || { size: food.servingSize || 100, unit: 'g' };
-      const sameDimension = ['g','kg','mg'].includes(unit) && ['g','kg','mg'].includes(serving.unit.toLowerCase()) || ['ml','l'].includes(unit) && ['ml','l'].includes(serving.unit.toLowerCase());
-      if (!matching && !sameDimension) throw new BadRequestException('Đơn vị chưa có khẩu phần xác định');
-      const ratio = matching ? item.quantity / Number(serving.size) : this.calculateRatio(item.quantity, unit, Number(serving.size), serving.unit);
-      if (!Number.isFinite(ratio) || ratio <= 0) throw new BadRequestException('Khẩu phần không hợp lệ');
-      const row = manager.create(MealFood, { foodId: food.id, name: food.name, quantity: item.quantity, unit });
-      for (const nutrient of ['calories','protein','carbs','fat','fiber','sugar','sodium']) {
-        const value = Math.round(Number(food[nutrient] || 0) * ratio * 100) / 100;
-        if (!Number.isFinite(value) || value < 0) throw new BadRequestException('Dữ liệu dinh dưỡng không hợp lệ');
-        row[nutrient] = value;
-        totals['total' + nutrient[0].toUpperCase() + nutrient.slice(1)] += value;
-      }
-      rows.push(row);
-    }
+    const { rows, totals } = await this.prepareMealFoods(dto.mealFoods, manager);
     const meal = await mealRepo.save(mealRepo.create({ userId, type: dto.type, date: dto.date, time: dto.time, notes: dto.notes, ...totals }));
     for (const row of rows) row.mealId = meal.id;
     await manager.save(MealFood, rows);
@@ -69,12 +46,40 @@ export class MealService {
   }
 
   async update(id: number, userId: number, updateMealDto: any): Promise<Meal> {
-    const meal = await this.findOne(id, userId);
-    Object.assign(meal, {
-      ...updateMealDto,
-      date: updateMealDto.date ? new Date(updateMealDto.date) : meal.date, // Convert string to Date
+    return this.mealRepository.manager.transaction(async (manager) => {
+      const mealRepo = manager.getRepository(Meal);
+      const mealFoodRepo = manager.getRepository(MealFood);
+      const meal = await mealRepo.findOne({
+        where: { id, userId, isDeleted: false },
+        relations: ['mealFoods'],
+      });
+      if (!meal) throw new NotFoundException(`Meal with ID ${id} not found`);
+
+      const { mealFoods, ...changes } = updateMealDto;
+      const editable = Object.fromEntries(['type', 'date', 'time', 'notes']
+        .filter(key => changes[key] !== undefined).map(key => [key, changes[key]]));
+      let totals = {};
+
+      if (mealFoods !== undefined) {
+        const prepared = await this.prepareMealFoods(mealFoods, manager);
+        totals = prepared.totals;
+        await mealFoodRepo.delete({ mealId: meal.id });
+        for (const row of prepared.rows) row.mealId = meal.id;
+        meal.mealFoods = await manager.save(MealFood, prepared.rows);
+      }
+
+      Object.assign(meal, {
+        ...editable,
+        date: changes.date ? new Date(changes.date) : meal.date,
+        ...totals,
+      });
+      await mealRepo.save(meal);
+
+      return mealRepo.findOneOrFail({
+        where: { id: meal.id, userId },
+        relations: ['mealFoods'],
+      });
     });
-    return await this.mealRepository.save(meal);
   }
 
   async remove(id: number, userId: number): Promise<void> {
@@ -295,6 +300,51 @@ export class MealService {
     return quantityInStandardUnit / servingSizeInStandardUnit;
   }
 
+  private async prepareMealFoods(items: any, manager: EntityManager) {
+    if (!Array.isArray(items) || !items.length || items.length > 20) {
+      throw new BadRequestException('Bữa ăn cần từ 1 đến 20 món');
+    }
+
+    const foodsRepo = manager.getRepository(Food);
+    const rows: MealFood[] = [];
+    const totals = { totalCalories: 0, totalProtein: 0, totalCarbs: 0, totalFat: 0, totalFiber: 0, totalSugar: 0, totalSodium: 0 };
+
+    for (const item of items) {
+      if (!Number.isInteger(item.foodId) || !Number.isFinite(item.quantity) || item.quantity <= 0 || item.quantity > 10000 || Math.abs(item.quantity * 100 - Math.round(item.quantity * 100)) > 0.000001 || typeof item.unit !== 'string') {
+        throw new BadRequestException('Thực phẩm hoặc số lượng không hợp lệ');
+      }
+
+      const food = await foodsRepo.findOneBy({ id: item.foodId, isDeleted: false });
+      if (!food) throw new NotFoundException('Không tìm thấy thực phẩm ' + item.foodId);
+
+      const unit = item.unit.toLowerCase().trim();
+      const servings = food.servingSizes?.length ? food.servingSizes : [{ size: food.servingSize ?? 100, unit: food.servingUnit || 'g' }];
+      const matching = servings.find((serving) => serving.unit.trim().toLowerCase() === unit);
+      const serving = matching || servings[0];
+      const servingUnit = serving.unit.trim().toLowerCase();
+      const sameDimension =
+        (['g', 'kg', 'mg'].includes(unit) && ['g', 'kg', 'mg'].includes(servingUnit)) ||
+        (['ml', 'l'].includes(unit) && ['ml', 'l'].includes(servingUnit));
+      if (!matching && !sameDimension) throw new BadRequestException('Đơn vị chưa có khẩu phần xác định');
+
+      const ratio = matching
+        ? item.quantity / Number(serving.size)
+        : this.calculateRatio(item.quantity, unit, Number(serving.size), servingUnit);
+      if (!Number.isFinite(ratio) || ratio <= 0) throw new BadRequestException('Khẩu phần không hợp lệ');
+
+      const row = manager.create(MealFood, { foodId: food.id, name: food.name, quantity: item.quantity, unit });
+      for (const nutrient of ['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium']) {
+        const value = Math.round(Number(food[nutrient] ?? 0) * ratio * 100) / 100;
+        if (!Number.isFinite(value) || value < 0) throw new BadRequestException('Dữ liệu dinh dưỡng không hợp lệ');
+        row[nutrient] = value;
+        totals['total' + nutrient[0].toUpperCase() + nutrient.slice(1)] += value;
+      }
+      rows.push(row);
+    }
+
+    return { rows, totals };
+  }
+
   /**
    * Chuyển đổi về đơn vị chuẩn (gram cho khối lượng, ml cho thể tích)
    */
@@ -357,4 +407,4 @@ export class MealService {
       totalSodium,
     });
   }
-} 
+}
