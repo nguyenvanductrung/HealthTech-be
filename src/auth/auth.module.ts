@@ -31,16 +31,15 @@ import { OAuthExchangeGuard } from './guards/oauth-exchange.guard';
   controllers: [AuthController],
   providers: [
     OAuthExchangeGuard,
-    AuthService, 
+    AuthService,
     JwtStrategy,
     {
       provide: 'LOGIN_GOOGLE_ENABLED',
       useFactory: (configService: ConfigService) => {
-        const enableGoogle = configService.get<string>('ENABLE_GOOGLE_OAUTH');
-        const clientID = configService.get<string>('GOOGLE_CLIENT_ID');
-        const clientSecret = configService.get<string>('GOOGLE_CLIENT_SECRET');
-        const callbackURL = configService.get<string>('GOOGLE_CALLBACK_URL');
-        return enableGoogle === 'true' && !!(clientID && clientSecret && callbackURL);
+        // Google is verified by NextAuth on the web service. This API only
+        // accepts the signed server-to-server identity exchange afterwards.
+        const exchangeSecret = configService.get<string>('AUTH_EXCHANGE_SECRET');
+        return !!exchangeSecret && exchangeSecret.length >= 32;
       },
       inject: [ConfigService],
     },
